@@ -15,6 +15,7 @@ from functools import partial
 from typing import Any, Protocol
 
 from mira.config import load_config
+from mira.dashboard.db import redact
 from mira.index.indexer import _should_index
 from mira.index.status import PUSH_INDEXABLE_STATUSES
 from mira.index.store import IndexStore, rename_repo_index
@@ -692,7 +693,7 @@ async def handle_pull_request(
 
             await dispatch_event(
                 REVIEW_FAILED,
-                {"repo": repo_full, "pr_url": pr_url, "number": number, "error": str(exc)},
+                {"repo": repo_full, "pr_url": pr_url, "number": number, "error": redact(str(exc))},
             )
 
 

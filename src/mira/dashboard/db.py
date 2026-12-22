@@ -503,18 +503,30 @@ class WebhookSkip:
 REASON_LIMIT = 1000
 
 _SECRET_PATTERNS = (
-    (re.compile(r"sk-ant-[A-Za-z0-9_\-]+"), "[redacted]"),
+    (re.compile(r"sk-ant-[A-Za-z0-9_\-]+|\bsk-[A-Za-z0-9_\-]{12,}"), "[redacted]"),
     (re.compile(r"(?:gh[a-z]_|github_pat_)[A-Za-z0-9_]+"), "[redacted]"),
+    (re.compile(r"(?:glpat-|ATATT)[A-Za-z0-9_\-=]+"), "[redacted]"),
+    (re.compile(r"eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+"), "[redacted]"),
     (re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=\-]+"), "Bearer [redacted]"),
+    (re.compile(r"(?i)\b(token|basic)\s+[A-Za-z0-9._~+/=\-]{16,}"), r"\1 [redacted]"),
+    (
+        re.compile(r"(?i)([?&](?:access_token|private_token|token|api_key|key|secret)=)[^&\s'\"]+"),
+        r"\1[redacted]",
+    ),
     (re.compile(r"([a-zA-Z][a-zA-Z0-9+.\-]*://)[^/\s@'\"]+@"), r"\1[redacted]@"),
 )
 
 
-def redact(text: str) -> str:
-    """Strip credential-shaped substrings and cap the length."""
+def scrub(text: str) -> str:
+    """Strip credential-shaped substrings."""
     for pattern, replacement in _SECRET_PATTERNS:
         text = pattern.sub(replacement, text)
-    return text[:REASON_LIMIT]
+    return text
+
+
+def redact(text: str) -> str:
+    """``scrub`` for stored and published text, capped in length."""
+    return scrub(text)[:REASON_LIMIT]
 
 
 @dataclass

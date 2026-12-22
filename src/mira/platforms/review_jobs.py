@@ -7,12 +7,13 @@ import inspect
 import json
 import logging
 import time
+import traceback
 from collections.abc import Awaitable, Callable
 from typing import Any
 
 from mira.core.engine import usage_limit_notice
 from mira.core.review_status import tracker as review_tracker
-from mira.dashboard.db import ReviewJob, redact
+from mira.dashboard.db import ReviewJob, redact, scrub
 from mira.exceptions import (
     ConfigError,
     LLMError,
@@ -53,6 +54,30 @@ def register_provider_factory(platform: str, factory: ProviderFactory) -> None:
 def register_index_runner(callback: IndexRunner | None) -> None:
     global _index_runner
     _index_runner = callback
+
+
+def _scrub_logs() -> None:
+    """Exception texts carry credentials, and many call sites log them as they are."""
+    previous = logging.getLogRecordFactory()
+
+    def factory(*args: Any, **kwargs: Any) -> logging.LogRecord:
+        record = previous(*args, **kwargs)
+        try:
+            message = record.getMessage()
+            if (clean := scrub(message)) != message:
+                record.msg, record.args = clean, ()
+            if record.exc_info:
+                trace = "".join(traceback.format_exception(*record.exc_info)).rstrip()
+                if (clean := scrub(trace)) != trace:
+                    record.exc_info, record.exc_text = None, clean
+        except Exception:  # noqa: BLE001 - a bad log call is reported by logging itself
+            pass
+        return record
+
+    logging.setLogRecordFactory(factory)
+
+
+_scrub_logs()
 
 
 def _db() -> Any:
