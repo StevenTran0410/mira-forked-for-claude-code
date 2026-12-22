@@ -1394,6 +1394,7 @@ import mira.dashboard.routers.relationships  # noqa: E402,F401
 import mira.dashboard.routers.rules  # noqa: E402,F401
 import mira.dashboard.routers.vulnerabilities  # noqa: E402,F401
 import mira.dashboard.routers.repos  # noqa: E402,F401
+import mira.dashboard.routers.review_jobs  # noqa: E402,F401
 # isort: on
 
 
