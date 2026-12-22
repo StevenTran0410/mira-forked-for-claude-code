@@ -257,6 +257,8 @@ class OverlapConfig(BaseModel):
 
 
 class ReviewConfig(BaseModel):
+    # "builtin": chunked prompts. "claude_code": Claude Code reads a checkout.
+    engine: Literal["builtin", "claude_code"] = "builtin"
     context_lines: int = Field(default=3, ge=0)
     # Total diff size cap. Above this, the diff is *not* truncated arbitrarily —
     # files are ranked by priority and the lowest-priority files are skipped
@@ -415,6 +417,33 @@ class IndexConfig(BaseModel):
     max_file_size: int = Field(default=1024 * 1024, ge=0)
 
 
+class ClaudeConfig(BaseModel):
+    """Claude Code runner settings. Deployment-only: a reviewed repo cannot set them."""
+
+    # "subscription": the CLI uses its own login. "api_key": ANTHROPIC_API_KEY.
+    auth_mode: Literal["subscription", "api_key"] = "subscription"
+    # GitHub login of the person whose subscription the CLI is logged in with.
+    account: str = ""
+    command: str = "claude"
+    config_dir: str | None = None
+    # Empty = run the CLI in this process's container.
+    runner_url: str = ""
+    checkout_dir: str = ""
+    concurrency: int = Field(default=2, ge=1, le=16)
+    timeout_seconds: int = Field(default=900, gt=0, le=7200)
+    review_max_turns: int = Field(default=40, ge=5, le=200)
+    review_model: str = "sonnet"
+    verify_model: str = "sonnet"
+    effort: str = "medium"
+
+
+class PollingConfig(BaseModel):
+    """GitHub polling for hosts without a public webhook address."""
+
+    enabled: bool = False
+    interval_seconds: int = Field(default=60, ge=20, le=3600)
+
+
 class ProviderConfig(BaseModel):
     type: str = "github"
 
@@ -433,6 +462,8 @@ class MiraConfig(BaseModel):
     review: ReviewConfig = Field(default_factory=ReviewConfig)
     index: IndexConfig = Field(default_factory=IndexConfig)
     provider: ProviderConfig = Field(default_factory=ProviderConfig)
+    claude: ClaudeConfig = Field(default_factory=ClaudeConfig)
+    polling: PollingConfig = Field(default_factory=PollingConfig)
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
 
 
@@ -485,11 +516,14 @@ def _strip_deployment_only_settings(overlay: dict[str, Any]) -> dict[str, Any]:
     # Command authorization is deployment-controlled: a repository must not
     # be able to widen its own command allowlist.
     cleaned.pop("commands", None)
+    cleaned.pop("claude", None)
+    cleaned.pop("polling", None)
     # Free-form text injected into system prompts must come from a trusted source.
     review = cleaned.get("review")
     if isinstance(review, dict):
         cleaned_review = dict(review)
         cleaned_review.pop("custom_instructions", None)
+        cleaned_review.pop("engine", None)
         cleaned["review"] = cleaned_review
     return cleaned
 

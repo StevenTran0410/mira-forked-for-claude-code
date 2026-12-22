@@ -137,6 +137,11 @@ LLM_ERROR_MESSAGES: dict[str, ErrorMessage] = {
         full="Codex CLI response did not contain a JSON object: {excerpt}",
         safe="Codex CLI response did not contain a JSON object",
     ),
+    # Claude Code CLI errors
+    "claude_usage_limit": ErrorMessage(
+        full="Claude usage limit reached: {message}",
+        safe="Claude usage limit reached. Work is paused and resumes after the limit resets",
+    ),
 }
 
 
