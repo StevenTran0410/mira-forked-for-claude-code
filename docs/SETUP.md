@@ -1,0 +1,266 @@
+# Setup on a home PC
+
+Three containers on your own machine: the **server** (dashboard and GitHub polling), the
+**runner** (the Claude Code CLI) and **Postgres**. No public address is needed.
+
+This setup has not been verified with a live model yet. See [Security model](#security-model).
+
+## Login and terms
+
+- **Subscription** (`MIRA_CLAUDE_AUTH=subscription`, the default): you log the CLI in yourself, and
+  it is used only for pull requests written by your own GitHub account and for commands from that
+  account.
+- **API key** (`MIRA_CLAUDE_AUTH=api_key` and `ANTHROPIC_API_KEY`): use this for everything else.
+
+You are responsible for following Anthropic's terms:
+<https://code.claude.com/docs/en/legal-and-compliance>
+
+The runner image contains the official, unmodified Claude Code CLI, installed from npm by your own
+build. Images are built locally by you and are not published by this project. Do not push them to a
+public registry.
+
+## What you need
+
+- Docker with Compose v2: Docker Desktop on Windows, Docker Engine inside WSL, or Docker Engine on
+  Linux. With the engine inside WSL, run every command below in the WSL shell.
+- About 4 GB of disk for the images, and memory for the runner (limit 4 GB, `MIRA_RUNNER_MEMORY`).
+- A GitHub account, and a Claude subscription or an Anthropic API key.
+
+## 1. Create the GitHub App
+
+GitHub > Settings > Developer settings > GitHub Apps > **New GitHub App**.
+
+- Name: any free name. Its slug is what you mention in comments.
+- Homepage URL: any URL, for example your fork.
+- Webhook: untick **Active** (polling needs no webhook).
+- Where can it be installed: **Only on this account** (a private app).
+
+Repository permissions:
+
+| Permission | Access | Used for |
+| --- | --- | --- |
+| Metadata | Read-only (automatic) | list repositories, check who may run a command |
+| Contents | Read-only | download the head commit, read files, compare commits |
+| Pull requests | Read and write | read the diff, post reviews and replies, edit the summary |
+| Issues | Read and write | walkthrough comment, comments on the pull request, labels |
+| Checks | Read and write | the review status on the head commit |
+
+No organisation or account permissions. The app never writes to your code. GitHub is reported to
+require **Contents: Read and write** for resolving review threads; grant it only if fixed findings
+stay unresolved and you want them closed automatically.
+
+Only for webhooks, subscribe to these events: Pull request, Pull request review, Pull request
+review comment, Issue comment, Push, Repository.
+
+Then:
+
+1. Note the **App ID**.
+2. **Generate a private key** and save the file as `secrets/github-app.pem` in your clone of this
+   repository (create the `secrets` folder; git ignores it).
+3. **Install App** and select only your own repositories.
+
+On Linux, the server runs as user 10001 and must be able to read the key:
+
+```bash
+sudo chown 10001 secrets/github-app.pem && sudo chmod 400 secrets/github-app.pem
+```
+
+## 2. Write `.env`
+
+```bash
+cp .env.example .env
+```
+
+Fill in:
+
+- `POSTGRES_PASSWORD` and `MIRA_RUNNER_SECRET`: two different random values. This prints one:
+
+  ```bash
+  docker run --rm python:3.12-slim python -c "import secrets; print(secrets.token_hex(24))"
+  ```
+
+- `MIRA_GITHUB_APP_ID`: the App ID.
+- `MIRA_CLAUDE_ACCOUNT`: your GitHub login (subscription mode).
+- For API key mode: `MIRA_CLAUDE_AUTH=api_key` and `ANTHROPIC_API_KEY`.
+
+`deploy/mira.yaml` makes everything, including summaries, commands and indexing, run on Claude Code.
+To use another provider, copy it, edit it and point `MIRA_CONFIG_FILE` at the copy.
+
+## 3. Start
+
+```bash
+docker compose up -d --build
+docker compose ps
+```
+
+The dashboard is at <http://localhost:8080> (`MIRA_PORT`). It listens on this machine only.
+
+## 4. Log in the CLI (subscription mode)
+
+```bash
+docker compose exec runner claude auth login
+docker compose exec runner claude auth status
+```
+
+Follow what the CLI prints. You log in with the CLI itself; this project never reads, copies or asks
+for a token. The login stays in the `claude-config` volume. Do not mount your own `~/.claude`.
+
+## 5. First admin password
+
+User `admin`. The password is `ADMIN_PASSWORD` from `.env` if you set it before the first start.
+Otherwise a random one was generated:
+
+```bash
+docker compose exec server cat /data/indexes/initial_admin_password
+```
+
+Log in, change the password, then delete the file:
+
+```bash
+docker compose exec server rm /data/indexes/initial_admin_password
+```
+
+## 6. Account and engine
+
+In the dashboard, **Settings > Claude Code**:
+
+- **GitHub account**: your login, if you did not set `MIRA_CLAUDE_ACCOUNT`.
+- **Default review engine**: *Claude Code* reads a copy of the repository and checks each finding a
+  second time; *Built-in* reviews the diff in chunks.
+
+A single repository can override the engine: **Repositories** > the repository > **Review Policy** tab.
+
+## 7. First review
+
+The first poll of a repository only records what is already there, so old pull requests are not
+reviewed all at once. Once **Settings > Claude Code** shows a last poll with your repository counted, do
+one of these:
+
+- open a new pull request or push a commit to an open one, or
+- comment `@<your-app-slug> review` on a pull request.
+
+The job appears under **Reviews** within about a minute. Indexing is optional and started by you on
+the repository page; it reads the whole repository and uses a lot of your limit.
+
+## Polling or webhook
+
+Polling is the default and needs nothing from outside. For instant delivery, use a webhook instead:
+
+1. Set `MIRA_WEBHOOK_SECRET` (a random value) and `MIRA_POLLING=0` in `.env`, then
+   `docker compose up -d`.
+2. In the App: tick **Active**, set the same secret, the URL `https://<host>/github/webhook` and the
+   events listed above.
+3. Publish **only the path `/github/webhook`**. Never make the dashboard or anything else public.
+   With a Cloudflare tunnel:
+
+   ```yaml
+   ingress:
+     - hostname: hooks.example.com
+       path: ^/github/webhook$
+       service: http://localhost:8080
+     - service: http_status:404
+   ```
+
+A polling setting saved in the dashboard wins over `MIRA_POLLING`.
+
+## Usage limit
+
+When Claude reports the usage limit, all Claude work pauses. Jobs show **Paused**, nothing partial
+is posted, and they resume by themselves after the reset time (30 minutes if none is reported).
+An admin can use **Resume now** under Settings > Claude Code.
+
+## Costs and usage
+
+**Reviews** shows tokens and a cost estimate, per job and for the selected period. In subscription
+mode the estimate is what the CLI reports, not a bill. With an API key, the Anthropic Console is the
+authority on what you pay.
+
+## Updating
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+The CLI version is pinned and does not update itself. To change it, edit `CLAUDE_CODE_VERSION` in
+`Dockerfile.runner`, then `docker compose up -d --build runner`, and check
+`docker compose exec runner claude --version`. The restrictions on the CLI were written for the
+pinned version; review them when you change it. Base images are pinned by digest in both Dockerfiles.
+
+## Backup
+
+Reviews, settings and indexes are in Postgres:
+
+```bash
+docker compose exec postgres pg_dump -U mira -f /tmp/mira.sql mira
+docker compose cp postgres:/tmp/mira.sql mira-backup.sql
+```
+
+Also keep `.env` and the private key. The CLI login is not worth backing up; log in again.
+
+To restore into an empty installation:
+
+```bash
+docker compose up -d postgres
+docker compose cp mira-backup.sql postgres:/tmp/mira.sql
+docker compose exec postgres psql -U mira -d mira -f /tmp/mira.sql
+docker compose up -d
+```
+
+## Removal
+
+```bash
+docker compose exec runner claude auth logout
+docker compose down -v        # deletes the database, indexes and login
+```
+
+Then uninstall and delete the GitHub App, and delete `.env` and `secrets/`.
+
+## Troubleshooting
+
+Logs: `docker compose logs server` and `docker compose logs runner`.
+
+| The dashboard shows | Do this |
+| --- | --- |
+| Claude Code is not logged in | Step 4. In API key mode, check `ANTHROPIC_API_KEY`. |
+| Claude Code is not available / The Claude runner is unreachable | `docker compose ps`; check the runner log. `MIRA_RUNNER_SECRET` must be at least 16 characters. After editing `.env`, run `docker compose up -d`. |
+| Claude is paused on the usage limit | Wait, or press **Resume now**. |
+| No GitHub account is set for the Claude subscription | Step 6. |
+| Only pull requests and commands of the configured GitHub account are served | Expected in subscription mode for other authors. Use API key mode for them. |
+| The Claude runner's auth mode differs from the server's | Set `MIRA_CLAUDE_AUTH` once in `.env` and `docker compose up -d`. |
+| The repository checkout could not be opened | Server and runner must share the `checkouts` volume; do not replace it in one service only. |
+| The repository checkout could not be prepared | See the job details: Contents permission, a force-pushed commit, or a full disk. |
+| Claude Code timed out / reached its turn limit | Raise the timeout or turn limit under Settings > Claude Code, or split the pull request. |
+| The configured model is not available | Pick sonnet, opus or haiku. |
+| The Claude credit or spend limit is used up | Add credit or raise the limit. |
+| The change is too large for Claude | Split the pull request. |
+| Claude Code stopped with an error | Check the runner log. If the runner was killed for memory, raise `MIRA_RUNNER_MEMORY`. |
+| Polling needs GitHub App credentials | Set `MIRA_GITHUB_APP_ID` and the key file. |
+| Last poll: with an error | The message below it: 401 means a wrong App ID or key; a connection error means no network. |
+| Last poll: 0 repositories | Install the App on a repository and wait one polling interval. |
+| The server does not start: `PermissionError` on `/run/secrets/github_app_key` | See the Linux note in step 1. |
+
+## Security model
+
+What is separated:
+
+- Pull request text and code are untrusted input to a model.
+- The runner gets the runner secret, the auth mode, the concurrency and, only if you set it, the API
+  key. It has no GitHub key, database URL or webhook secret, and it cannot reach Postgres.
+- The runner has a read-only root file system, read-only checkouts, no Linux capabilities,
+  `no-new-privileges`, and process and memory limits.
+- The CLI gets no shell, edit or web tools. Its file tools are limited to the checkout, and are also
+  denied its own config directory and `/proc`.
+- Findings pass a second check, and outgoing text passes a secret redactor.
+
+Limits you should know:
+
+- **Not verified with a live model yet**, including that the CLI enforces the deny rules.
+- The CLI and its login are in the same container under the same user. The restrictions on reading
+  the login are enforced by the CLI itself, not by the operating system.
+- The runner has unrestricted internet access, because the CLI needs the Claude API. It can also
+  reach the server's port and your network. Add an egress filter if that matters to you.
+- The posted comment is a way out for anything the model can read. The redactor does not catch
+  everything. Prefer private repositories and pull requests you trust.
+- The server holds the GitHub key and the database password, and receives all of `.env`.
+- Anyone who can run Docker on this machine can read the volumes, including the CLI login.
