@@ -210,6 +210,7 @@ def _wait_while_busy(
     pr_url: str,
     pr_title: str,
     kind: str,
+    explicit: int,
 ) -> None:
     """Keep the request: one waiting row per PR, and waiting is not an attempt."""
     try:
@@ -228,6 +229,8 @@ def _wait_while_busy(
             "finished_at": 0,
         }
         if waiting is not None:
+            if explicit:
+                values["explicit"] = explicit
             if kind == "review":
                 values["kind"] = kind
             db.update_review_job(waiting.id, **values)
@@ -244,6 +247,7 @@ def _wait_while_busy(
                 pr_url=pr_url,
                 pr_title=pr_title,
                 kind=kind,
+                explicit=explicit,
                 **values,
             )
     except Exception:
@@ -357,6 +361,7 @@ def _start_row(
     pr_url: str,
     pr_title: str,
     kind: str,
+    explicit: int,
 ) -> int | None:
     try:
         db = _db()
@@ -370,6 +375,7 @@ def _start_row(
                 pr_url=pr_url,
                 pr_title=pr_title,
                 kind=kind,
+                explicit=explicit,
                 state="running",
                 attempts=1,
                 started_at=now,
@@ -402,6 +408,7 @@ async def run_job(
     paused or failed; failures are reported here and do not propagate.
     """
     repo_full = f"{owner}/{repo}"
+    explicit = int(actor is not None)
     # Before the busy queue, so a refused request is never kept for later.
     try:
         blocked, pr_info = await check_pr(
@@ -424,6 +431,7 @@ async def run_job(
             pr_url=pr_url,
             pr_title=pr_title,
             kind=kind,
+            explicit=explicit,
         )
         _finish(job_id, "failed", _reason_code(exc), f"{type(exc).__name__}: {exc}")
         await _note_on_pr(
@@ -462,6 +470,7 @@ async def run_job(
             pr_url=pr_url,
             pr_title=pr_title,
             kind=kind,
+            explicit=explicit,
         )
         return None
 
@@ -474,6 +483,7 @@ async def run_job(
         pr_url=pr_url,
         pr_title=pr_title,
         kind=kind,
+        explicit=explicit,
     )
     engine: Any = None
     try:
@@ -710,7 +720,8 @@ async def run_claimed_job(job: ReviewJob, bot_name: str) -> None:
         return
     from mira.platforms.handlers import PAUSE_LABEL
 
-    if pr_info is not None and PAUSE_LABEL in pr_info.labels:
+    # The label stops automatic reviews only, as on the webhook path.
+    if pr_info is not None and PAUSE_LABEL in pr_info.labels and not job.explicit:
         _finish(job.id, "skipped", "paused_label", SkipReason.PAUSED.value[1])
         return
     if (

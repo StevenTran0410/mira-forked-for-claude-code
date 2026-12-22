@@ -254,7 +254,8 @@ CREATE TABLE IF NOT EXISTS review_jobs (
     findings_posted INTEGER NOT NULL DEFAULT 0,
     created_at REAL NOT NULL DEFAULT 0,
     started_at REAL NOT NULL DEFAULT 0,
-    finished_at REAL NOT NULL DEFAULT 0
+    finished_at REAL NOT NULL DEFAULT 0,
+    explicit INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_review_jobs_state ON review_jobs(state, resume_at);
 CREATE INDEX IF NOT EXISTS idx_review_jobs_pr ON review_jobs(platform, owner, repo, pr_number);
@@ -268,7 +269,11 @@ CREATE TABLE IF NOT EXISTS poll_state (
 
 CREATE TABLE IF NOT EXISTS handled_events (
     key TEXT PRIMARY KEY,
-    at REAL NOT NULL
+    at REAL NOT NULL,
+    state TEXT NOT NULL DEFAULT 'claimed',
+    event TEXT NOT NULL DEFAULT '',
+    payload TEXT NOT NULL DEFAULT '',
+    offers INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -471,7 +476,8 @@ CREATE TABLE IF NOT EXISTS review_jobs (
     findings_posted INTEGER NOT NULL DEFAULT 0,
     created_at DOUBLE PRECISION NOT NULL DEFAULT 0,
     started_at DOUBLE PRECISION NOT NULL DEFAULT 0,
-    finished_at DOUBLE PRECISION NOT NULL DEFAULT 0
+    finished_at DOUBLE PRECISION NOT NULL DEFAULT 0,
+    explicit INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_review_jobs_state ON review_jobs(state, resume_at);
 CREATE INDEX IF NOT EXISTS idx_review_jobs_pr ON review_jobs(platform, owner, repo, pr_number);
@@ -485,7 +491,11 @@ CREATE TABLE IF NOT EXISTS poll_state (
 
 CREATE TABLE IF NOT EXISTS handled_events (
     key TEXT PRIMARY KEY,
-    at DOUBLE PRECISION NOT NULL
+    at DOUBLE PRECISION NOT NULL,
+    state TEXT NOT NULL DEFAULT 'claimed',
+    event TEXT NOT NULL DEFAULT '',
+    payload TEXT NOT NULL DEFAULT '',
+    offers INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -566,6 +576,7 @@ class ReviewJob:
     created_at: float = 0.0
     started_at: float = 0.0
     finished_at: float = 0.0
+    explicit: int = 0  # asked for by a user, not started by an event
 
 
 _JOB_COLUMNS = tuple(f.name for f in fields(ReviewJob))
@@ -2381,28 +2392,49 @@ class AppDatabase:
 
     # ── Handled events and polling state ──
 
-    def claim_event(self, key: str) -> bool:
+    def claim_event(self, key: str, event: str = "", payload: str = "") -> bool:
         """Atomically take an event; False when a webhook or poll already has it."""
         return bool(
             self._write(
-                "INSERT INTO handled_events (key, at) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
-                (key, time.time()),
+                "INSERT INTO handled_events (key, at, event, payload) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT (key) DO UPDATE SET at = excluded.at, state = 'claimed', "
+                "event = excluded.event, payload = excluded.payload "
+                "WHERE handled_events.state = 'failed'",
+                (key, time.time(), event, payload),
             )
         )
 
-    def release_event(self, key: str) -> None:
-        self._write("DELETE FROM handled_events WHERE key = ?", (key,))
-
-    def release_events(self, prefix: str) -> None:
-        # substr, not LIKE: repo names contain "_", and collations differ for ranges.
-        self._write("DELETE FROM handled_events WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
-
-    def claimed_events(self, prefix: str, before: float) -> list[tuple[str, float]]:
-        rows = self._job_rows(
-            "SELECT key, at FROM handled_events WHERE substr(key, 1, ?) = ? AND at < ?",
-            (len(prefix), prefix, before),
+    def finish_event(self, key: str) -> None:
+        self._write(
+            "UPDATE handled_events SET state = 'done', payload = '' "
+            "WHERE key = ? AND state = 'claimed'",
+            (key,),
         )
-        return [(key, at) for key, at in rows]
+
+    def release_event(self, key: str) -> None:
+        """The handler failed: the event may be claimed again."""
+        self._write("UPDATE handled_events SET state = 'failed' WHERE key = ?", (key,))
+
+    def release_events(self, prefix: str, keep: str = "") -> None:
+        # substr, not LIKE: repo names contain "_", and collations differ for ranges.
+        self._write(
+            "DELETE FROM handled_events WHERE substr(key, 1, ?) = ? AND key != ?",
+            (len(prefix), prefix, keep),
+        )
+
+    def unfinished_events(self, before: float) -> list[tuple[str, float, str, str]]:
+        """Failed or cut-off events not offered again yet, as (key, at, event, payload)."""
+        rows = self._job_rows(
+            "SELECT key, at, event, payload FROM handled_events WHERE offers = 0 AND payload != '' "
+            "AND (state = 'failed' OR (state = 'claimed' AND at < ?)) ORDER BY at",
+            (before,),
+        )
+        return [(key, at, event, payload) for key, at, event, payload in rows]
+
+    def offer_event(self, key: str) -> None:
+        self._write(
+            "UPDATE handled_events SET state = 'failed', offers = offers + 1 WHERE key = ?", (key,)
+        )
 
     def prune_events(self, before: float) -> None:
         self._write("DELETE FROM handled_events WHERE at < ?", (before,))
@@ -2420,6 +2452,13 @@ class AppDatabase:
 
     def list_poll_repos(self) -> list[str]:
         return [row[0] for row in self._job_rows("SELECT DISTINCT repo FROM poll_state", ())]
+
+    def find_poll_repos(self, kind: str, value: str) -> list[str]:
+        sql = "SELECT repo FROM poll_state WHERE kind = ? AND value = ?"
+        return [row[0] for row in self._job_rows(sql, (kind, value))]
+
+    def rename_poll_state(self, old: str, new: str) -> None:
+        self._write("UPDATE poll_state SET repo = ? WHERE repo = ?", (new, old))
 
     def delete_poll_state(self, repo: str) -> None:
         self._write("DELETE FROM poll_state WHERE repo = ?", (repo,))

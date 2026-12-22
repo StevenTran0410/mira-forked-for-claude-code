@@ -47,6 +47,7 @@ class FakeGitHub:
         self.requests: list[tuple[str, str]] = []
         self.statuses: list[int] = []
         self._faults: list[dict[str, Any]] = []
+        self.check_jwt = False  # reject app JWTs whose times are off by GitHub's clock
         self._next_id = 1000
         self._server: ThreadingHTTPServer | None = None
         self._lock = threading.RLock()
@@ -88,6 +89,13 @@ class FakeGitHub:
             "review_comments": [],
             "reviews": [],
         }
+
+    def rename_repo(self, old: str, new: str) -> None:
+        repo = self.repos.pop(old)
+        repo.setdefault("first_name", old)  # GitHub keeps the id across a rename
+        self.repos[new] = repo
+        for repos in self.installations.values():
+            repos[:] = [new if name == old else name for name in repos]
 
     def remove_repo(self, full_name: str) -> None:
         for repos in self.installations.values():
@@ -256,10 +264,17 @@ class FakeGitHub:
         *,
         times: int = 1,
         headers: dict[str, str] | None = None,
+        message: str = "injected",
     ) -> None:
         """The next ``times`` requests whose path contains ``path`` get ``status``."""
         self._faults.append(
-            {"path": path, "status": status, "times": times, "headers": headers or {}}
+            {
+                "path": path,
+                "status": status,
+                "times": times,
+                "headers": headers or {},
+                "body": json.dumps({"message": message}).encode(),
+            }
         )
 
     # ── Transport ──
@@ -348,7 +363,9 @@ class FakeGitHub:
         for fault in self._faults:
             if fault["times"] > 0 and fault["path"] in path:
                 fault["times"] -= 1
-                return fault["status"], fault["headers"], b'{"message": "injected"}'
+                return fault["status"], fault["headers"], fault["body"]
+        if self.check_jwt and path.startswith("/app") and not self._jwt_ok(headers):
+            return 401, {}, b'{"message": "Bad credentials"}'
         data = json.loads(content) if content else {}
         accept = headers.get("accept", "")
         try:
@@ -379,6 +396,13 @@ class FakeGitHub:
             if headers.get("if-none-match") == extra["etag"]:
                 return 304, extra, b""
         return (201 if method == "POST" and path != "/graphql" else 200), extra, body
+
+    def _jwt_ok(self, headers: dict[str, str]) -> bool:
+        parts = headers.get("authorization", "").split(".")
+        if len(parts) != 3:
+            return False
+        claims = json.loads(base64.urlsafe_b64decode(parts[1] + "=="))
+        return self.now < claims["exp"] <= self.now + 660 and claims["iat"] <= self.now
 
     def _route(self, method: str, path: str, query: dict[str, str], accept: str, data: Any) -> Any:
         if path == "/app":
@@ -620,7 +644,7 @@ class FakeGitHub:
         repo = self.repos[name]
         owner, short = name.split("/")
         return {
-            "id": int(hashlib.sha1(name.encode()).hexdigest()[:6], 16),
+            "id": int(hashlib.sha1(repo.get("first_name", name).encode()).hexdigest()[:6], 16),
             "name": short,
             "full_name": name,
             "private": repo["private"],
