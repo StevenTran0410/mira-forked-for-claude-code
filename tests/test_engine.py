@@ -1650,6 +1650,7 @@ class TestThreadResolution:
             return_value=json.dumps({"summary": "walkthrough", "change_groups": []})
         )
         llm.review = AsyncMock(return_value=sample_llm_response_text)
+        llm.complete_with_tools = AsyncMock(return_value=sample_llm_response_text)
         llm.complete_agentic = AsyncMock(return_value={"content": "", "tool_calls": []})
 
         config = MiraConfig()
