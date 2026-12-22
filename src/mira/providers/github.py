@@ -233,6 +233,13 @@ class GitHubProvider(BaseProvider):
             gh_repo = gh.get_repo(f"{owner}/{repo}")
             pr = gh_repo.get_pull(number)
             user = pr.user
+            # mergeable_state is None while GitHub is still computing; leave
+            # empty so callers treat it as unknown rather than a conflict.
+            state = getattr(pr, "mergeable_state", None)
+            state = state if isinstance(state, str) else ""
+            if pr.mergeable is False:
+                state = "dirty"
+            pr_state = getattr(pr, "state", None)
             return PRInfo(
                 title=pr.title or "",
                 description=pr.body or "",
@@ -245,6 +252,8 @@ class GitHubProvider(BaseProvider):
                 head_sha=pr.head.sha or "",
                 author=(user.login or "") if user else "",
                 author_avatar_url=(user.avatar_url or "") if user else "",
+                mergeable_state=state,
+                state=pr_state.lower() if isinstance(pr_state, str) else "",
             )
 
         try:

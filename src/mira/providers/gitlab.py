@@ -171,6 +171,7 @@ class GitLabProvider(BaseProvider):
             author=username if isinstance(username, str) else "",
             author_avatar_url=avatar_url if isinstance(avatar_url, str) else "",
             platform="gitlab",
+            state=str(mr.get("state") or "").lower(),
         )
 
     async def get_repo_permission(

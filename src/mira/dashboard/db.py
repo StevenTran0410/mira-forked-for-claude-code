@@ -10,13 +10,14 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import UTC
 from typing import Any
 
@@ -223,6 +224,38 @@ CREATE TABLE IF NOT EXISTS pr_reviewers (
     bare_approval INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (owner, repo, pr_number, reviewer)
 );
+
+CREATE TABLE IF NOT EXISTS review_jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    platform TEXT NOT NULL DEFAULT 'github',
+    owner TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    pr_number INTEGER NOT NULL DEFAULT 0,
+    pr_title TEXT NOT NULL DEFAULT '',
+    pr_url TEXT NOT NULL DEFAULT '',
+    author TEXT NOT NULL DEFAULT '',
+    head_sha TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'review',
+    engine TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'queued',
+    reason_code TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    resume_at REAL NOT NULL DEFAULT 0,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+    cost_usd REAL NOT NULL DEFAULT 0,
+    model_calls INTEGER NOT NULL DEFAULT 0,
+    findings_drafted INTEGER NOT NULL DEFAULT 0,
+    findings_posted INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL DEFAULT 0,
+    started_at REAL NOT NULL DEFAULT 0,
+    finished_at REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_review_jobs_state ON review_jobs(state, resume_at);
+CREATE INDEX IF NOT EXISTS idx_review_jobs_pr ON review_jobs(platform, owner, repo, pr_number);
 """
 
 _PG_SCHEMA = """
@@ -395,6 +428,38 @@ CREATE TABLE IF NOT EXISTS pr_reviewers (
     state TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (owner, repo, pr_number, reviewer)
 );
+
+CREATE TABLE IF NOT EXISTS review_jobs (
+    id BIGSERIAL PRIMARY KEY,
+    platform TEXT NOT NULL DEFAULT 'github',
+    owner TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    pr_number INTEGER NOT NULL DEFAULT 0,
+    pr_title TEXT NOT NULL DEFAULT '',
+    pr_url TEXT NOT NULL DEFAULT '',
+    author TEXT NOT NULL DEFAULT '',
+    head_sha TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'review',
+    engine TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'queued',
+    reason_code TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    resume_at DOUBLE PRECISION NOT NULL DEFAULT 0,
+    input_tokens BIGINT NOT NULL DEFAULT 0,
+    output_tokens BIGINT NOT NULL DEFAULT 0,
+    cache_read_tokens BIGINT NOT NULL DEFAULT 0,
+    cache_write_tokens BIGINT NOT NULL DEFAULT 0,
+    cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+    model_calls INTEGER NOT NULL DEFAULT 0,
+    findings_drafted INTEGER NOT NULL DEFAULT 0,
+    findings_posted INTEGER NOT NULL DEFAULT 0,
+    created_at DOUBLE PRECISION NOT NULL DEFAULT 0,
+    started_at DOUBLE PRECISION NOT NULL DEFAULT 0,
+    finished_at DOUBLE PRECISION NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_review_jobs_state ON review_jobs(state, resume_at);
+CREATE INDEX IF NOT EXISTS idx_review_jobs_pr ON review_jobs(platform, owner, repo, pr_number);
 """
 
 SESSION_DURATION = 86400 * 7  # 7 days
@@ -433,6 +498,59 @@ class WebhookSkip:
     event: str
     filter_name: str
     reason: str
+
+
+REASON_LIMIT = 1000
+
+_SECRET_PATTERNS = (
+    (re.compile(r"sk-ant-[A-Za-z0-9_\-]+"), "[redacted]"),
+    (re.compile(r"(?:gh[a-z]_|github_pat_)[A-Za-z0-9_]+"), "[redacted]"),
+    (re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=\-]+"), "Bearer [redacted]"),
+    (re.compile(r"([a-zA-Z][a-zA-Z0-9+.\-]*://)[^/\s@'\"]+@"), r"\1[redacted]@"),
+)
+
+
+def redact(text: str) -> str:
+    """Strip credential-shaped substrings and cap the length."""
+    for pattern, replacement in _SECRET_PATTERNS:
+        text = pattern.sub(replacement, text)
+    return text[:REASON_LIMIT]
+
+
+@dataclass
+class ReviewJob:
+    """One review (or index retry) run, kept so failures and pauses stay visible."""
+
+    id: int = 0
+    platform: str = "github"
+    owner: str = ""
+    repo: str = ""
+    pr_number: int = 0
+    pr_title: str = ""
+    pr_url: str = ""
+    author: str = ""
+    head_sha: str = ""
+    kind: str = "review"
+    engine: str = ""
+    state: str = "queued"
+    reason_code: str = ""
+    reason: str = ""
+    attempts: int = 0
+    resume_at: float = 0.0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    cost_usd: float = 0.0
+    model_calls: int = 0
+    findings_drafted: int = 0
+    findings_posted: int = 0
+    created_at: float = 0.0
+    started_at: float = 0.0
+    finished_at: float = 0.0
+
+
+_JOB_COLUMNS = tuple(f.name for f in fields(ReviewJob))
 
 
 @dataclass
@@ -2031,6 +2149,145 @@ class AppDatabase:
             (WEBHOOK_SKIP_LIMIT,),
         )
         return [WebhookSkip(*row) for row in rows]
+
+    # ── Review jobs ──
+
+    def _write(self, sql: str, params: tuple = ()) -> int:
+        """Run a ``?``-placeholder write and return the affected row count."""
+        if self._backend == "sqlite":
+            assert self._sqlite_conn is not None
+            count = self._sqlite_conn.execute(sql, params).rowcount
+            self._sqlite_conn.commit()
+            return count
+        with self._pg_cursor() as cur:
+            cur.execute(sql.replace("?", "%s"), params)
+            return cur.rowcount
+
+    def _job_rows(self, sql: str, params: tuple) -> list[tuple]:
+        if self._backend == "sqlite":
+            return self._rows(sql, params)
+        # The resume loop polls for days, so its reads must survive a database restart.
+        with self._pg_cursor() as cur:
+            cur.execute(sql.replace("?", "%s"), params)
+            return cur.fetchall()
+
+    def _jobs(self, tail: str, params: tuple = ()) -> list[ReviewJob]:
+        rows = self._job_rows(f"SELECT {', '.join(_JOB_COLUMNS)} FROM review_jobs {tail}", params)
+        return [ReviewJob(*row) for row in rows]
+
+    @staticmethod
+    def _job_values(values: dict[str, Any]) -> dict[str, Any]:
+        unknown = set(values) - set(_JOB_COLUMNS[1:])
+        if unknown:
+            raise ValueError(f"Unknown review job fields: {sorted(unknown)}")
+        if "reason" in values:
+            values["reason"] = redact(values["reason"])
+        return values
+
+    def create_review_job(self, **values: Any) -> ReviewJob:
+        values = self._job_values({"created_at": time.time(), **values})
+        sql = (
+            f"INSERT INTO review_jobs ({', '.join(values)}) "
+            f"VALUES ({', '.join('?' for _ in values)}) RETURNING id"
+        )
+        if self._backend == "sqlite":
+            assert self._sqlite_conn is not None
+            job_id = self._sqlite_conn.execute(sql, tuple(values.values())).fetchone()[0]
+            self._sqlite_conn.commit()
+        else:
+            with self._pg_cursor() as cur:
+                cur.execute(sql.replace("?", "%s"), tuple(values.values()))
+                job_id = cur.fetchone()[0]
+        job = self.get_review_job(job_id)
+        assert job is not None
+        return job
+
+    def update_review_job(self, job_id: int, **values: Any) -> None:
+        values = self._job_values(values)
+        assignments = ", ".join(f"{column} = ?" for column in values)
+        self._write(
+            f"UPDATE review_jobs SET {assignments} WHERE id = ?", (*values.values(), job_id)
+        )
+
+    def get_review_job(self, job_id: int) -> ReviewJob | None:
+        jobs = self._jobs("WHERE id = ?", (job_id,))
+        return jobs[0] if jobs else None
+
+    def list_review_jobs(
+        self,
+        *,
+        state: str = "",
+        owner: str = "",
+        repo: str = "",
+        pr_number: int | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[ReviewJob], int]:
+        """Newest first, with the unpaged total."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        for column, value in (("state", state), ("owner", owner), ("repo", repo)):
+            if value:
+                clauses.append(f"{column} = ?")
+                params.append(value)
+        if pr_number is not None:
+            clauses.append("pr_number = ?")
+            params.append(pr_number)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        total = self._job_rows(f"SELECT COUNT(*) FROM review_jobs {where}", tuple(params))[0][0]
+        jobs = self._jobs(
+            f"{where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+            (*params, limit, offset),
+        )
+        return jobs, total
+
+    def claim_due_paused(self, now: float, limit: int = 1) -> list[ReviewJob]:
+        """Take queued jobs and paused jobs that are due; each is handed out once."""
+        candidates = self._job_rows(
+            "SELECT id, state FROM review_jobs "
+            "WHERE state = 'queued' OR (state = 'paused' AND resume_at <= ?) "
+            "ORDER BY resume_at, id LIMIT ?",
+            (now, limit),
+        )
+        claimed: list[ReviewJob] = []
+        for job_id, state in candidates:
+            # The state guard makes a concurrent claim of the same row update nothing.
+            if self._write(
+                "UPDATE review_jobs SET state = 'running', attempts = attempts + 1, "
+                "started_at = ?, finished_at = 0 WHERE id = ? AND state = ?",
+                (now, job_id, state),
+            ):
+                job = self.get_review_job(job_id)
+                if job:
+                    claimed.append(job)
+        return claimed
+
+    def requeue_interrupted(self, max_attempts: int = 3) -> int:
+        """Recover rows a stopped process left behind; returns how many run again."""
+        self._write(
+            "UPDATE review_jobs SET state = 'failed', reason_code = 'interrupted', "
+            "reason = ?, finished_at = ? WHERE state IN ('running', 'queued') AND attempts >= ?",
+            (
+                f"Interrupted by a restart {max_attempts} times; giving up.",
+                time.time(),
+                max_attempts,
+            ),
+        )
+        return self._write(
+            "UPDATE review_jobs SET state = 'queued' WHERE state IN ('running', 'queued')"
+        )
+
+    def supersede_review_jobs(
+        self, platform: str, owner: str, repo: str, pr_number: int, keep_id: int
+    ) -> None:
+        """Retire waiting reviews of a PR that a newer job replaces."""
+        self._write(
+            "UPDATE review_jobs SET state = 'skipped', reason_code = 'superseded', "
+            "reason = 'Replaced by a newer review of this pull request.', resume_at = 0, "
+            "finished_at = ? WHERE platform = ? AND owner = ? AND repo = ? AND pr_number = ? "
+            "AND id != ? AND kind != 'index' AND state IN ('paused', 'queued')",
+            (time.time(), platform, owner, repo, pr_number, keep_id),
+        )
 
     # ── Contributors ──
 

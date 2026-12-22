@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import re
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -38,11 +39,14 @@ from mira.core.threads import (
     thread_severity,
     thread_title,
 )
+from mira.dashboard.db import redact
 from mira.exceptions import (
     MiraError,
+    ProviderError,
     ResponseParseError,
     ReviewDeliveryError,
     StructuredOutputError,
+    UsageLimitError,
 )
 from mira.index.context import SourceFetcher, build_code_context
 from mira.index.manifests import _is_lockfile_path, is_manifest
@@ -594,6 +598,25 @@ def filter_blast_radius_for_visibility(
     return [d for d in dependents if dependent_private(d["repo"]) is False]
 
 
+_MERGEABLE_ATTEMPTS = 3
+_MERGEABLE_RETRY_DELAY = 2.0
+
+
+def _usage_limit(*llms: object) -> UsageLimitError | None:
+    """The first limit a provider remembered after its error was swallowed."""
+    for llm in llms:
+        limit = getattr(llm, "usage_limit", None)
+        if isinstance(limit, UsageLimitError):
+            return limit
+    return None
+
+
+def usage_limit_notice(limit: UsageLimitError) -> str:
+    resume_at = limit.resets_at or time.time() + 1800
+    after = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(resume_at))
+    return f"Review paused: usage limit reached, continues automatically after {after}"
+
+
 class ReviewEngine:
     """Orchestrates the full PR review pipeline."""
 
@@ -621,6 +644,13 @@ class ReviewEngine:
         self._index_was_empty = False
         self._agentic_source_fetcher: SourceFetcher | None = None
         self._agentic_repo_tree: list[str] = []
+        # Set once the PR itself says the review did not complete.
+        self._failure_reported = False
+
+    def _raise_if_usage_limited(self) -> None:
+        limit = _usage_limit(self.llm, self.indexing_llm, self.security_llm)
+        if limit is not None:
+            raise limit
 
     async def _post_placeholder_comment(self, pr_info: PRInfo) -> int | None:
         """Post an immediate 'Reviewing this PR...' comment and return its ID.
@@ -638,6 +668,34 @@ class ReviewEngine:
         await self.provider.post_comment(pr_info, placeholder)
         return await self.provider.find_bot_comment(pr_info, WALKTHROUGH_MARKER)
 
+    def _retry_hint(self) -> str:
+        return f"Comment `{self._mention()} review` to retry."
+
+    async def _upsert_walkthrough(self, pr_info: PRInfo, text: str) -> None:
+        """Write a short note into the one walkthrough comment. Best effort."""
+        if not self.provider:
+            return
+        markdown = f"{WALKTHROUGH_MARKER}\n## Mira PR Walkthrough\n\n{text}\n"
+        try:
+            existing = await self.provider.find_bot_comment(pr_info, WALKTHROUGH_MARKER)
+            if existing is not None:
+                await self.provider.update_comment(pr_info, existing, markdown)
+            else:
+                await self.provider.post_comment(pr_info, markdown)
+        except Exception as exc:
+            logger.warning("Failed to post walkthrough note: %s", exc)
+
+    async def _skip_for_conflict(self, pr_info: PRInfo) -> ReviewResult:
+        reason = (
+            "Skipped: this pull request has merge conflicts and its diff is empty. "
+            f"Resolve the conflicts and comment `{self._mention()} review` to run the review."
+        )
+        if not self.dry_run:
+            await self._upsert_walkthrough(pr_info, f"*⚠️ {reason}*")
+        return ReviewResult(
+            summary="Skipped: merge conflicts", skipped_reason=reason, skip_code="merge_conflict"
+        )
+
     async def _finalize_placeholder(self, pr_info: PRInfo, comment_id: int, reason: str) -> None:
         """Replace the in-progress placeholder with a short final note.
 
@@ -653,6 +711,13 @@ class ReviewEngine:
             logger.warning("Failed to finalize walkthrough placeholder: %s", exc)
 
     _CHECK_CONCLUSIONS: dict[str, tuple[CheckConclusion, str, str]] = {
+        "skipped": ("neutral", "Code Review Skipped", "Nothing was reviewed."),
+        "paused": ("neutral", "Code Review Paused", "Usage limit reached."),
+        "nothing_posted": (
+            "failure",
+            "Code Review Not Delivered",
+            "The review finished, but nothing could be posted on the pull request.",
+        ),
         "delivery_failed": (
             "failure",
             "Finding Delivery Failed",
@@ -709,6 +774,8 @@ class ReviewEngine:
         nothing because every chunk failed must not conclude as success,
         which is what a reader takes "Code Review Complete" to mean.
         """
+        if result.skipped_reason is not None:
+            return "skipped"
         failed = len(result.failed_chunks)
         if failed and result.total_chunks and failed >= result.total_chunks:
             return "review_failed"
@@ -719,18 +786,14 @@ class ReviewEngine:
                 return "delivery_failed"
             if result.outcome.status == DeliveryStatus.UNKNOWN:
                 return "delivery_unknown"
+        if result.walkthrough_post_failed:
+            delivered = result.outcome.delivered if result.outcome else 0
+            return "neutral" if delivered else "nothing_posted"
         if failed or result.security_failures:
             return "incomplete"
         # Neutral only when a walkthrough was enabled AND generation was
         # genuinely attempted but produced nothing (e.g. the LLM call failed).
-        # A disabled walkthrough, or a review skipped before any generation
-        # (no files, all files filtered, docs-only, no-new-commit re-reviews),
-        # finishes as success.
-        walkthrough_missing = (
-            self.config.review.walkthrough
-            and result.skipped_reason is None
-            and result.walkthrough is None
-        )
+        walkthrough_missing = self.config.review.walkthrough and result.walkthrough is None
         return "neutral" if walkthrough_missing else "success"
 
     async def _start_check(self, pr_info: PRInfo) -> int | None:
@@ -790,19 +853,27 @@ class ReviewEngine:
         return " · ".join(parts)
 
     async def _finish_check(
-        self, pr_info: PRInfo, run_id: int | None, status_key: str, result: ReviewResult | None
+        self,
+        pr_info: PRInfo,
+        run_id: int | None,
+        status_key: str,
+        result: ReviewResult | None,
+        reason: str = "",
     ) -> None:
         """Best-effort: complete the check run (success/failure/neutral)."""
         if run_id is None:
             return
         conclusion, title, summary = self._CHECK_CONCLUSIONS[status_key]
+        summary = summary.format(mention=self._mention())
+        if not reason and result is not None and status_key == "skipped":
+            reason = result.skipped_reason or ""
         try:
             await self.provider.finish_check_run(  # type: ignore[union-attr]
                 pr_info,
                 run_id,
                 conclusion,
                 title=title,
-                summary=summary.format(mention=self._mention()),
+                summary=reason or summary,
                 details=self._check_details(result),
             )
         except Exception as exc:
@@ -811,7 +882,9 @@ class ReviewEngine:
     @staticmethod
     def _format_failure_notice(exc: BaseException) -> str:
         """Format a user-safe failure notice without model names or internal errors."""
-        message = exc.safe_message if isinstance(exc, MiraError) else type(exc).__name__
+        # ProviderError text carries raw transport errors, so only its class is shown.
+        safe = isinstance(exc, MiraError) and not isinstance(exc, ProviderError)
+        message = redact(exc.safe_message) if safe else type(exc).__name__
         return (
             f"The code review failed to complete due to an unexpected error.\n\n"
             f"**Stage:** Code review\n"
@@ -931,6 +1004,9 @@ class ReviewEngine:
                 pr_info, run_id, self._check_status_key(exc.result), exc.result
             )
             raise
+        except UsageLimitError as exc:
+            await self._finish_check(pr_info, run_id, "paused", None, usage_limit_notice(exc))
+            raise
         except BaseException:
             await self._finish_check(pr_info, run_id, "failure", None)
             raise
@@ -966,6 +1042,7 @@ class ReviewEngine:
                     self.bot_name,
                     self.dry_run,
                     custom_instructions=self.config.review.custom_instructions,
+                    apply=False,
                 )
             except Exception as exc:
                 logger.warning("Thread resolution failed, continuing: %s", exc)
@@ -976,7 +1053,49 @@ class ReviewEngine:
             self.provider.get_pr_diff(pr_info),
         )
 
-        threads_checked, llm_resolved, unresolved_threads, thread_decisions = thread_result
+        threads_checked, _, unresolved_threads, thread_decisions = thread_result
+        llm_resolved = 0
+
+        async def _apply_resolutions() -> None:
+            nonlocal llm_resolved
+            fixed = [d.thread_id for d in thread_decisions if d.fixed]
+            if not fixed:
+                return
+            if self.dry_run:
+                logger.info("Dry run: would resolve %d thread(s): %s", len(fixed), fixed)
+                llm_resolved = len(fixed)
+                return
+            try:
+                assert self.provider is not None
+                llm_resolved = await self.provider.resolve_threads(pr_info, fixed)
+                if llm_resolved < len(fixed):
+                    logger.error(
+                        "Failed to resolve %d/%d verified-fixed thread(s) on PR %s",
+                        len(fixed) - llm_resolved,
+                        len(fixed),
+                        pr_info.url,
+                    )
+            except Exception as exc:
+                logger.warning("Thread resolution failed, continuing: %s", exc)
+
+        conflict_note = ""
+        if not diff_text.strip():
+            # The host computes mergeability lazily, and an empty diff may be a conflict.
+            for _ in range(_MERGEABLE_ATTEMPTS):
+                if pr_info.platform not in ("github", "forgejo") or (
+                    pr_info.mergeable_state not in ("", "unknown")
+                ):
+                    break
+                await _asyncio.sleep(_MERGEABLE_RETRY_DELAY)
+                fresh = await self.provider.get_pr_info(pr_info.url)
+                pr_info.mergeable_state = fresh.mergeable_state
+            if pr_info.mergeable_state == "dirty":
+                return await self._skip_for_conflict(pr_info)
+        elif pr_info.mergeable_state == "dirty":
+            conflict_note = (
+                "> ⚠️ This pull request has merge conflicts. The review covers the diff as "
+                "it is now; run it again after the conflicts are resolved."
+            )
 
         _lines_changed = sum(
             1 for line in diff_text.splitlines() if line.startswith("+") or line.startswith("-")
@@ -1142,7 +1261,29 @@ class ReviewEngine:
             )
             result.incremental_since = incremental_since
             result.pr_file_count = pr_file_count
+            if not full_diff_text.strip():
+                result.skipped_reason = (
+                    "The pull request diff is empty, so there was nothing to review."
+                )
+                result.skip_code = "empty_diff"
+            elif not diff_text.strip():
+                result.skipped_reason = "No new commits to review since the last review."
+                result.skip_code = "no_new_commits"
+            # The walkthrough and overlap calls must have settled before the limit is read.
+            if notify_task := getattr(self, "_walkthrough_notify_task", None):
+                with contextlib.suppress(Exception):
+                    await notify_task
+            if overlap_task is not None:
+                await _asyncio.wait([overlap_task])
+            self._raise_if_usage_limited()
         except BaseException as exc:
+            limit = _usage_limit(self.llm, self.indexing_llm, self.security_llm)
+            if limit is None:
+                if isinstance(exc, Exception):
+                    await _apply_resolutions()
+            elif isinstance(exc, Exception):
+                exc = limit
+
             if overlap_task is not None:
                 overlap_task.cancel()
 
@@ -1164,11 +1305,18 @@ class ReviewEngine:
             if placeholder_id is not None:
                 try:
                     wt = _walkthrough_result[0]
-                    if wt is not None:
+                    if isinstance(exc, UsageLimitError):
+                        failure_body = (
+                            f"{WALKTHROUGH_MARKER}\n## Mira PR Walkthrough\n\n"
+                            f"*⏸️ {usage_limit_notice(exc)}*\n"
+                        )
+                    elif wt is not None:
                         failure_body = wt.to_markdown(
                             bot_name=self.bot_name or "miracodeai",
                             in_progress=False,
-                            failure_notice=self._format_failure_notice(exc),
+                            failure_notice=(
+                                f"{self._format_failure_notice(exc)}\n\n{self._retry_hint()}"
+                            ),
                             incremental_since=incremental_since,
                             pr_file_count=pr_file_count,
                         )
@@ -1179,23 +1327,19 @@ class ReviewEngine:
                             "---\n\n"
                             "<details>\n"
                             "<summary><b>❌ Review failed</b> — click for details</summary>\n\n"
-                            f"{self._format_failure_notice(exc)}\n\n"
+                            f"{self._format_failure_notice(exc)}\n\n{self._retry_hint()}\n\n"
                             "</details>\n"
                         )
                     await self.provider.update_comment(pr_info, placeholder_id, failure_body)
+                    self._failure_reported = True
                 except Exception as comment_exc:
                     logger.warning(
                         "Failed to update placeholder on review failure: %s", comment_exc
                     )
 
-            raise
+            raise exc
 
-        # The final walkthrough must land after the in-progress one, or it gets
-        # overwritten on fast PRs and stays stuck on "in progress".
-        notify_task = getattr(self, "_walkthrough_notify_task", None)
-        if notify_task is not None:
-            with contextlib.suppress(Exception):
-                await notify_task
+        await _apply_resolutions()
 
         overlaps: list[OverlapFinding] = []
         if overlap_task is not None:
@@ -1218,6 +1362,15 @@ class ReviewEngine:
                 result.comments = kept
                 if result.key_issues:
                     result.key_issues = _drop_orphan_key_issues(result.key_issues, kept)
+
+        walkthrough_body = ""
+
+        def _with_note(markdown: str) -> str:
+            if not conflict_note:
+                return markdown
+            return markdown.replace(
+                WALKTHROUGH_MARKER, f"{WALKTHROUGH_MARKER}\n{conflict_note}\n", 1
+            )
 
         if result.walkthrough:
             unverified = (
@@ -1323,6 +1476,7 @@ class ReviewEngine:
                         incremental_since=result.incremental_since,
                         pr_file_count=result.pr_file_count,
                     )
+                    markdown = _with_note(markdown)
                     comment_id = placeholder_id
                     if comment_id is None:
                         comment_id = await self.provider.find_bot_comment(
@@ -1332,7 +1486,9 @@ class ReviewEngine:
                         await self.provider.update_comment(pr_info, comment_id, markdown)
                     else:
                         await self.provider.post_comment(pr_info, markdown)
+                    walkthrough_body = markdown
                 except Exception as exc:
+                    result.walkthrough_post_failed = True
                     logger.warning("Failed to post walkthrough comment: %s", exc)
                     # The review itself finished; don't leave the placeholder
                     # on "Reviewing this PR…" when the walkthrough can't land.
@@ -1366,7 +1522,11 @@ class ReviewEngine:
                     logger.warning("Failed to finalize walkthrough placeholder: %s", exc)
             else:
                 reason = result.skipped_reason or "Walkthrough was not generated."
+                if conflict_note:
+                    reason = f"{reason}*\n\n{conflict_note}\n\n*"
                 await self._finalize_placeholder(pr_info, placeholder_id, reason)
+        elif result.skipped_reason and not self.dry_run:
+            await self._upsert_walkthrough(pr_info, f"*{result.skipped_reason}*")
 
         if (
             self.config.review.pr_summary != "disable"
@@ -1452,6 +1612,27 @@ class ReviewEngine:
             coverage,
             delivery_error is not None,
         )
+
+        interrupted = isinstance(delivery_error, _asyncio.CancelledError)
+        if result.comments and not self.dry_run and not interrupted:
+            undelivered = delivery.failed
+            if undelivered or delivery_error is not None:
+                note = (
+                    f"> ⚠️ {undelivered or 'Some'} finding(s) could not be confirmed as posted. "
+                    f"{self._retry_hint()}"
+                )
+                body = walkthrough_body or f"{WALKTHROUGH_MARKER}\n## Mira PR Walkthrough\n"
+                try:
+                    existing = placeholder_id or await self.provider.find_bot_comment(
+                        pr_info, WALKTHROUGH_MARKER
+                    )
+                    if existing is not None:
+                        await self.provider.update_comment(pr_info, existing, f"{body}\n\n{note}")
+                    else:
+                        await self.provider.post_comment(pr_info, f"{body}\n\n{note}")
+                    self._failure_reported = True
+                except Exception as exc:
+                    logger.warning("Failed to note undelivered findings: %s", exc)
 
         try:
             import json as _json
@@ -1620,6 +1801,7 @@ class ReviewEngine:
             return ReviewResult(
                 summary="No files to review.",
                 skipped_reason="No files to review",
+                skip_code="no_reviewable_files",
             )
 
         filtered = filter_files(patch.files, self.config.filter)
@@ -1627,6 +1809,7 @@ class ReviewEngine:
             return ReviewResult(
                 summary="All files were filtered out.",
                 skipped_reason="All files matched exclusion rules",
+                skip_code="all_filtered",
             )
 
         only_paths = getattr(self, "_review_only_paths", None)
@@ -1640,6 +1823,7 @@ class ReviewEngine:
             return ReviewResult(
                 summary="No files were selected for review.",
                 skipped_reason="All files exceeded size limits or were deprioritized.",
+                skip_code="size_limits",
             )
 
         all_paths = [f.path for f in filtered]

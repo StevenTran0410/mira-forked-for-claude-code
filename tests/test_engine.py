@@ -1357,11 +1357,10 @@ class TestCheckRunLifecycle:
         assert "No issues to flag" not in final
 
     @pytest.mark.asyncio
-    async def test_review_pr_empty_diff_skip_not_neutral(
+    async def test_review_pr_empty_diff_skip_is_neutral(
         self, mock_llm: LLMProvider, mock_provider: AsyncMock
     ):
-        """A walkthrough-enabled review skipped on an empty diff is a plain
-        success — no generation was ever attempted."""
+        """A review skipped on an empty diff has a neutral check."""
         pr_info = await mock_provider.get_pr_info("https://github.com/test/repo/pull/1")
         mock_provider.get_pr_info.return_value = replace(pr_info, head_sha="deadbeef")
         mock_provider.get_all_bot_threads = AsyncMock(return_value=[])
@@ -1375,14 +1374,14 @@ class TestCheckRunLifecycle:
         assert result.skipped_reason is not None
         assert result.walkthrough is None
         mock_provider.finish_check_run.assert_awaited_once()
-        assert mock_provider.finish_check_run.await_args.args[2] == "success"
+        assert mock_provider.finish_check_run.await_args.args[2] == "neutral"
 
     @pytest.mark.asyncio
-    async def test_review_pr_all_files_filtered_skip_not_neutral(
+    async def test_review_pr_all_files_filtered_skip_is_neutral(
         self, mock_llm: LLMProvider, mock_provider: AsyncMock
     ):
         """A walkthrough-enabled review where every file is excluded by the
-        filters is a plain success — no generation was ever attempted."""
+        filters has a neutral check."""
         pr_info = await mock_provider.get_pr_info("https://github.com/test/repo/pull/1")
         mock_provider.get_pr_info.return_value = replace(pr_info, head_sha="deadbeef")
         mock_provider.get_all_bot_threads = AsyncMock(return_value=[])
@@ -1403,7 +1402,7 @@ class TestCheckRunLifecycle:
         assert result.skipped_reason is not None
         assert result.walkthrough is None
         mock_provider.finish_check_run.assert_awaited_once()
-        assert mock_provider.finish_check_run.await_args.args[2] == "success"
+        assert mock_provider.finish_check_run.await_args.args[2] == "neutral"
 
     @pytest.mark.asyncio
     async def test_check_run_provider_errors_never_fail_the_review(
