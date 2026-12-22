@@ -816,3 +816,31 @@ async def test_stopping_asks_again_when_a_cancel_is_lost(monkeypatch):
         await tasks.cancel()
 
     assert not tasks.running
+
+
+async def test_a_second_cancel_does_not_abandon_the_reviews_still_cleaning_up(monkeypatch):
+    monkeypatch.setattr(poller_module, "CANCEL_RETRY", 0.05)
+    cleaned: list[bool] = []
+
+    async def handler() -> None:
+        try:
+            await asyncio.sleep(3600)
+        finally:
+            cleanup = asyncio.ensure_future(asyncio.sleep(0.3))
+            while not cleanup.done():
+                with contextlib.suppress(asyncio.CancelledError):
+                    await asyncio.shield(cleanup)
+            cleaned.append(True)
+
+    async def step(self) -> float:
+        self.tasks.add_task(handler)
+        return 3600
+
+    monkeypatch.setattr(poller_module.Poller, "step", step)
+    loop = asyncio.create_task(poller_module.run_forever(MagicMock(), "mira-bot"))
+    await asyncio.sleep(0.05)
+
+    async with asyncio.timeout(5):
+        await poller_module.cancel_and_wait([loop])
+
+    assert cleaned == [True]

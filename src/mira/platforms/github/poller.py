@@ -12,6 +12,7 @@ import json
 import logging
 import time
 from collections.abc import Awaitable, Callable, Iterable
+from contextlib import suppress
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -654,4 +655,8 @@ async def run_forever(app_auth: GitHubAppAuth, bot_name: str) -> None:
                 delay = 60.0
             await asyncio.sleep(delay)
     finally:
-        await poller.close()
+        # Shutdown may cancel again, which must not abandon reviews that are cleaning up.
+        closing = asyncio.ensure_future(poller.close())
+        while not closing.done():
+            with suppress(asyncio.CancelledError):
+                await asyncio.shield(closing)
