@@ -29,21 +29,25 @@ npm install
 
 ## Running locally
 
-The fastest path is the bundled launcher script, which loads `.env`, ensures
-the GitHub App private key is in place, and starts both the API and the
-dashboard UI:
+To run the whole setup in containers, follow [docs/SETUP.md](docs/SETUP.md). To run the code from
+your checkout, export the GitHub App credentials and start the API and the dashboard UI separately:
 
 ```bash
-cp .env.example .env   # then edit your secrets
-bash scripts/start_local.sh
+export MIRA_GITHUB_APP_ID=123456
+export MIRA_GITHUB_PRIVATE_KEY=@./private-key.pem
+export MIRA_POLLING=1 MIRA_INDEX_DIR=./data/indexes
+uv run mira serve --port 8100
+
+# in a second terminal
+cd ui/mira && VITE_API_URL=http://localhost:8100 npm run dev
 ```
 
 API: <http://localhost:8100>
 Dashboard: <http://localhost:5173>
 
+The first admin password is written to `data/indexes/initial_admin_password`.
 For the GitHub App webhook to reach a local server, point it at an
-ngrok / cloudflared / smee tunnel terminating at port 8100.
-
+ngrok / cloudflared / smee tunnel terminating at port 8100 and set `MIRA_WEBHOOK_SECRET`.
 ## Quality gates
 
 Run these before opening a pull request (CI treats the type check as advisory):
