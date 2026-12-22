@@ -1080,6 +1080,8 @@ class ReviewEngine:
 
         conflict_note = ""
         if not diff_text.strip():
+            # Thread verification may have hit the limit; the conflict note returns early.
+            self._raise_if_usage_limited()
             # The host computes mergeability lazily, and an empty diff may be a conflict.
             for _ in range(_MERGEABLE_ATTEMPTS):
                 if pr_info.platform not in ("github", "forgejo") or (
@@ -1527,6 +1529,13 @@ class ReviewEngine:
                 await self._finalize_placeholder(pr_info, placeholder_id, reason)
         elif result.skipped_reason and not self.dry_run:
             await self._upsert_walkthrough(pr_info, f"*{result.skipped_reason}*")
+        elif (
+            result.failed_chunks
+            and len(result.failed_chunks) >= result.total_chunks
+            and not self.dry_run
+        ):
+            notice = self._format_chunk_failure_notice(result.failed_chunks)
+            await self._upsert_walkthrough(pr_info, f"**❌ Review failed**\n\n{notice}")
 
         if (
             self.config.review.pr_summary != "disable"
@@ -1741,7 +1750,8 @@ class ReviewEngine:
 
         # Anchor the SHA even on zero-finding rounds; without it round 2 has
         # nothing to compare against and falls back to a full review.
-        if pr_info.head_sha:
+        # Not when every chunk failed: that commit was never reviewed.
+        if pr_info.head_sha and coverage != "failed":
             try:
                 from mira.dashboard.api import _app_db
 
