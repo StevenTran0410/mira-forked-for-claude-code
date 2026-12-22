@@ -176,6 +176,10 @@ function AppBreadcrumb() {
     return `/${parts.slice(0, i + 1).join("/")}`
   }
 
+  // "/account" and "/users/{id}" have no page of their own.
+  const hasPage = (i: number) =>
+    !(parts[0] === "account" && i === 0) && !(parts[0] === "users" && i === 1)
+
   return (
     <Breadcrumb>
       <BreadcrumbList>
@@ -183,7 +187,7 @@ function AppBreadcrumb() {
           <span key={i} className="contents">
             {i > 0 && <BreadcrumbSeparator />}
             <BreadcrumbItem>
-              {i === parts.length - 1 ? (
+              {i === parts.length - 1 || !hasPage(i) ? (
                 <BreadcrumbPage>{label(part, i)}</BreadcrumbPage>
               ) : (
                 <BreadcrumbLink href={hrefFor(i)}>

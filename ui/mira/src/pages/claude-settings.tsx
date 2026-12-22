@@ -75,6 +75,17 @@ function ClaudeSettingsContent() {
   }, [])
 
   const save = async () => {
+    // A number input reads junk as "", which would silently clear the override.
+    const junk = Object.keys(NUMBERS).find(
+      (key) =>
+        (document.getElementById(`claude-${key}`) as HTMLInputElement | null)
+          ?.validity.badInput
+    )
+    if (junk) {
+      setSaved(false)
+      setError({ field: junk, message: "Enter a whole number" })
+      return
+    }
     const changes = Object.fromEntries(
       Object.entries(draft).map(([key, text]) => {
         const value = text.trim()
@@ -93,12 +104,17 @@ function ClaudeSettingsContent() {
       setSaved(true)
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err)
+      let detail: { field?: string; message?: string } | undefined
       try {
-        const { detail } = JSON.parse(raw.replace(/^API error \d+: /, ""))
-        setError({ field: detail.field, message: detail.message })
+        detail = JSON.parse(raw.replace(/^API error \d+: /, "")).detail
       } catch {
-        setError({ field: "", message: "Could not save the settings." })
+        // Not JSON: the general message below applies.
       }
+      setError(
+        detail?.message
+          ? { field: detail.field ?? "", message: detail.message }
+          : { field: "", message: "Could not save the settings." }
+      )
     } finally {
       setSaving(false)
     }

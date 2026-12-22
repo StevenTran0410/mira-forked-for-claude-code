@@ -229,8 +229,112 @@ export const REASONS: Record<string, Explanation> = {
     next: "See the details, then retry.",
   },
   claude_auth_mode_mismatch: {
-    title: "The Claude runner's auth mode differs from the server's.",
+    title: "The Claude runner and the server use different auth modes.",
     next: "Set MIRA_CLAUDE_AUTH to the same value on both, then retry.",
+  },
+  no_api_key: {
+    title: "No API key is configured for the model.",
+    next: "Set the key on the server, then retry.",
+  },
+  api_error: {
+    title: "The model API returned an error.",
+    next: RETRY,
+  },
+  no_tool_call: {
+    title: "The model did not return a usable result.",
+    next: RETRY,
+  },
+  empty_response: {
+    title: "The model returned an empty answer.",
+    next: RETRY,
+  },
+  completion_blocked: {
+    title: "The model refused or filtered the answer.",
+    next: RETRY,
+  },
+  structured_output: {
+    title: "The model did not return a usable result.",
+    next: RETRY,
+  },
+  no_tools: {
+    title: "The model call was set up wrongly.",
+    next: "Check the server logs.",
+  },
+  completion_failed: {
+    title: "The model call failed.",
+    next: RETRY,
+  },
+  agentic_failed: {
+    title: "The model call failed.",
+    next: RETRY,
+  },
+  tool_call_failed: {
+    title: "The model call failed.",
+    next: RETRY,
+  },
+  both_models_failed: {
+    title: "Both the main and the fallback model failed.",
+    next: RETRY,
+  },
+  bedrock_no_boto3: {
+    title: "The Bedrock library is not installed on the server.",
+    next: "Install the bedrock extra, then retry.",
+  },
+  bedrock_access_denied: {
+    title: "AWS Bedrock denied access to the model.",
+    next: "Check the IAM permission and model access, then retry.",
+  },
+  bedrock_model_not_found: {
+    title: "AWS Bedrock does not know this model.",
+    next: "Pick an available model in the settings, then retry.",
+  },
+  bedrock_validation_error: {
+    title: "AWS Bedrock rejected the request.",
+    next: "Check the server logs, then retry.",
+  },
+  bedrock_api_error: {
+    title: "The model API returned an error.",
+    next: RETRY,
+  },
+  bedrock_call_failed: {
+    title: "The model call failed.",
+    next: RETRY,
+  },
+  bedrock_no_tool_call: {
+    title: "The model did not return a usable result.",
+    next: RETRY,
+  },
+  codex_auth_file_missing: {
+    title: "Codex is not logged in.",
+    next: "Log in with the Codex CLI on the server, then retry.",
+  },
+  codex_command_not_found: {
+    title: "The Codex CLI is not installed.",
+    next: "Install it, or set llm.codex_command, then retry.",
+  },
+  codex_timeout: {
+    title: "The Codex CLI timed out.",
+    next: RETRY,
+  },
+  codex_exit_failed: {
+    title: "The Codex CLI stopped with an error.",
+    next: "Check the server logs, then retry.",
+  },
+  codex_empty_response: {
+    title: "The model returned an empty answer.",
+    next: RETRY,
+  },
+  codex_non_object_json: {
+    title: "The model did not return a usable result.",
+    next: RETRY,
+  },
+  codex_malformed_json: {
+    title: "The model did not return a usable result.",
+    next: RETRY,
+  },
+  codex_no_json_object: {
+    title: "The model did not return a usable result.",
+    next: RETRY,
   },
   claude_engine_unsupported: {
     title: "The Claude Code engine only reviews GitHub pull requests.",

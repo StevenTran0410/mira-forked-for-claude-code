@@ -224,7 +224,7 @@ def test_job_detail_has_the_findings_of_that_run_only(tmp_path, monkeypatch):
 def test_every_reason_code_has_a_human_text():
     source = Path(__file__).parents[1] / "ui" / "mira" / "src" / "lib" / "review-text.ts"
     text = source.read_text(encoding="utf-8")
-    codes = {c for c in LLM_ERROR_MESSAGES if c.startswith("claude_")} | set(_POLICY_SKIPS.values())
+    codes = set(LLM_ERROR_MESSAGES) | set(_POLICY_SKIPS.values())
     codes |= {
         "usage_limit",
         "busy",
@@ -266,3 +266,57 @@ def test_parallel_requests_can_share_the_sqlite_connection(tmp_path):
     with ThreadPoolExecutor(8) as pool:
         reads = list(pool.map(lambda _: db.get_setting("bot_name"), range(20_000)))
     assert set(reads) == {"x"}
+
+
+def test_a_question_cannot_be_retried_as_a_review(tmp_path, monkeypatch):
+    db = make_db(tmp_path, monkeypatch)
+    job = db.create_review_job(**PR, pr_number=1, pr_url=URL, kind="ask", state="skipped")
+    client = client_for(db, admin=True)
+
+    assert client.post(f"/api/review-jobs/{job.id}/retry").status_code == 409
+    assert db.get_review_job(job.id).state == "skipped"
+
+
+def test_no_get_route_returns_a_secret(tmp_path, monkeypatch):
+    db = make_db(tmp_path, monkeypatch)
+    app = FastAPI()
+    api.register_dashboard(app)
+    client = TestClient(app)
+    admin = db.create_user("boss", "pw", is_admin=True)
+    client.cookies.set("mira_session", db.create_session(admin.id))
+    names = (
+        "MIRA_GITHUB_PRIVATE_KEY",
+        "MIRA_WEBHOOK_SECRET",
+        "MIRA_RUNNER_SECRET",
+        "ANTHROPIC_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "OPENROUTER_API_KEY",
+        "OPENAI_API_KEY",
+        "MIRA_GITLAB_TOKEN",
+        "ADMIN_PASSWORD",
+    )
+    secrets = [f"planted-{name}" for name in names]
+    for name, value in zip(names, secrets, strict=True):
+        monkeypatch.setenv(name, value)
+    monkeypatch.setenv("MIRA_GITHUB_APP_ID", "1")
+    secrets += [row[0] for row in db._sqlite_conn.execute("SELECT password_hash FROM users")]
+    token = "sk-ant-oat01-" + "a" * 40
+    secrets.append(token)
+    set_pause(time.time() + 600, f"limit {token}")
+    job = db.create_review_job(**PR, pr_number=1, state="failed", reason=f"boom {token}")
+    values = {"owner": "acme", "repo": "app", "job_id": job.id, "pr_number": 1}
+    values |= {"webhook_id": "none", "login": "x", "rule_id": 1}
+
+    checked = 0
+    for route in api.router.routes + app.routes:
+        path = getattr(route, "path", "")
+        # The event stream never ends.
+        if not path.startswith("/api/") or path == "/api/events":
+            continue
+        if "GET" not in getattr(route, "methods", ()):
+            continue
+        url = path.replace(":path}", "}").format_map(values)
+        response = client.get(url)
+        checked += 1
+        assert not [s for s in secrets if s in response.text], url
+    assert checked > 40

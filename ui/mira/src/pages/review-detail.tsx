@@ -111,7 +111,7 @@ function ReviewDetail({ id }: { id: string }) {
   const canRetry =
     user?.is_admin &&
     RETRYABLE.includes(job.state) &&
-    (job.kind === "index" || !!job.pr_url)
+    (job.kind === "index" || (job.kind !== "ask" && !!job.pr_url))
 
   const retry = async () => {
     try {
@@ -146,6 +146,7 @@ function ReviewDetail({ id }: { id: string }) {
           <h1
             className="line-clamp-2 text-2xl font-semibold tracking-tight wrap-anywhere"
             title={title}
+            dir="auto"
           >
             {title}
           </h1>
@@ -191,7 +192,9 @@ function ReviewDetail({ id }: { id: string }) {
             <CardContent className="space-y-3 text-sm">
               {reason ? (
                 <>
-                  <p className="font-medium">{reason.title}</p>
+                  <p dir="auto" className="font-medium wrap-anywhere">
+                    {reason.title}
+                  </p>
                   <div>
                     <h2 className="text-xs text-muted-foreground">
                       What to do next
@@ -205,7 +208,9 @@ function ReviewDetail({ id }: { id: string }) {
                     ? "The job finished without problems."
                     : job.state === "running"
                       ? "The job is running."
-                      : "The job is waiting to start."}
+                      : job.state === "queued"
+                        ? "The job is waiting to start."
+                        : "No reason recorded."}
                 </p>
               )}
               {job.state === "paused" && job.resume_at > 0 && (
@@ -216,7 +221,10 @@ function ReviewDetail({ id }: { id: string }) {
               {job.reason && (
                 <div>
                   <h2 className="text-xs text-muted-foreground">Details</h2>
-                  <p className="rounded-md bg-muted p-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap">
+                  <p
+                    dir="auto"
+                    className="rounded-md bg-muted p-2 font-mono text-xs wrap-anywhere whitespace-pre-wrap"
+                  >
                     {job.reason}
                   </p>
                 </div>
@@ -325,8 +333,15 @@ function Findings({ job }: { job: ReviewJobDetail }) {
                     {f.line > 0 && `:${f.line}`}
                   </code>
                 </div>
-                {f.title && <p className="text-sm font-medium">{f.title}</p>}
-                <p className="wrap-anywhere whitespace-pre-wrap text-muted-foreground">
+                {f.title && (
+                  <p dir="auto" className="text-sm font-medium wrap-anywhere">
+                    {f.title}
+                  </p>
+                )}
+                <p
+                  dir="auto"
+                  className="wrap-anywhere whitespace-pre-wrap text-muted-foreground"
+                >
                   {f.body}
                 </p>
               </li>

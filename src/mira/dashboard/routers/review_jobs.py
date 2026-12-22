@@ -17,6 +17,7 @@ from mira.index.store import IndexStore
 logger = logging.getLogger(__name__)
 
 _RETRYABLE = ("paused", "incomplete", "failed", "skipped")
+_RETRYABLE_KINDS = ("review", "review_rest", "index")
 # Larger values overflow the database's integers.
 _MAX_INT = 2**31 - 1
 _WINDOWS = {"24h": 1, "7d": 7, "30d": 30}
@@ -122,6 +123,9 @@ def retry_review_job(request: Request, job_id: int = Path(ge=1, le=_MAX_INT)) ->
     job = _get_job(job_id)
     if job.state not in _RETRYABLE:
         raise HTTPException(status_code=409, detail=f"A {job.state} job cannot be retried")
+    # A question has no stored text: running it again would start a full review.
+    if job.kind not in _RETRYABLE_KINDS:
+        raise HTTPException(status_code=409, detail="Ask the question again on the pull request")
     if job.kind != "index" and not job.pr_url:
         raise HTTPException(status_code=409, detail="This job has no pull request to review")
     if not _api._app_db.requeue_review_job(job_id, job.state):
