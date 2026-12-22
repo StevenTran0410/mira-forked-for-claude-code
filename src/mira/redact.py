@@ -7,6 +7,9 @@ import re
 import traceback
 from typing import Any
 
+# Review prose such as "bearer token": plain words are not a header value.
+_WORDS = r"(?![A-Za-z]?[a-z]+(?:[_/\-][A-Za-z]?[a-z]+)*\.?(?![A-Za-z0-9._~+/=\-]))"
+
 _PATTERNS = (
     (re.compile(r"sk-ant-[A-Za-z0-9_\-]+|\bsk-[A-Za-z0-9_\-]{20,}"), "[redacted]"),
     (re.compile(r"(?:gh[a-z]_|github_pat_)[A-Za-z0-9_]+"), "[redacted]"),
@@ -17,8 +20,11 @@ _PATTERNS = (
         re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*-----|$)"),
         "[redacted]",
     ),
-    (re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=\-]+"), "Bearer [redacted]"),
-    (re.compile(r"(?i)\b(token|basic)\s+[A-Za-z0-9._~+/=\-]{16,}"), r"\1 [redacted]"),
+    (re.compile(rf"\b(?i:bearer)\s+{_WORDS}[A-Za-z0-9._~+/=\-]+"), "Bearer [redacted]"),
+    (
+        re.compile(rf"\b((?i:token|basic))\s+{_WORDS}[A-Za-z0-9._~+/=\-]{{16,}}"),
+        r"\1 [redacted]",
+    ),
     (
         re.compile(r"(?i)([?&](?:access_token|private_token|token|api_key|key|secret)=)[^&\s'\"]+"),
         r"\1[redacted]",

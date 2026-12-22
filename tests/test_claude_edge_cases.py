@@ -211,3 +211,22 @@ def test_review_command_hands_the_claude_block_to_the_provider(monkeypatch, tmp_
     else:
         # An untrusted file must not pick the executable.
         assert all(getattr(llm, "claude", ClaudeConfig()).command == "claude" for llm in seen)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "the bearer token is logged",
+        "Basic authentication-header is missing",
+        "a token verification/refresh race",
+    ],
+)
+def test_redaction_keeps_review_prose(text):
+    assert errors.redact(text) == text
+
+
+@pytest.mark.parametrize(
+    "secret", ["Bearer AbCdEfGhIjKlMnOpQr", "token abcdefgh12345678", "Basic dXNlcjpwYXNzd29yZA=="]
+)
+def test_redaction_of_header_values(secret):
+    assert errors.redact(secret).endswith("[redacted]")
