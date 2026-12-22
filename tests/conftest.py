@@ -148,3 +148,11 @@ def postgres_url(monkeypatch):
         pg_store._drop_pg_conn()
         with psycopg.connect(url, autocommit=True) as admin:
             admin.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+
+
+@pytest.fixture
+def fake_claude(tmp_path: Path):
+    """A stand-in Claude CLI; see tests/fakes/fake_claude.py."""
+    from tests.fakes.fake_claude import install
+
+    return install(tmp_path / "fake-claude")
