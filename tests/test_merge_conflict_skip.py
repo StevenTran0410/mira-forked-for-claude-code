@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from mira.core import engine as engine_module
+from mira.models import ThreadDecision
 from mira.platforms.review_jobs import run_job
 from mira.providers.github import GitHubProvider
 from tests.review_fakes import URL, check, make_db, make_engine, make_info, make_provider
@@ -104,3 +105,17 @@ async def test_github_maps_mergeability(monkeypatch, mergeable, reported, expect
     info = await provider.get_pr_info(URL)
 
     assert (info.mergeable_state, info.state) == (expected, "open")
+
+
+@pytest.mark.asyncio
+async def test_verified_threads_are_resolved_when_a_conflict_skips(db, monkeypatch):
+    decision = ThreadDecision("T1", "app.py", 1, "issue", fixed=True)
+    verified = AsyncMock(return_value=(1, 0, [], [decision]))
+    monkeypatch.setattr(engine_module, "resolve_verified_threads", verified)
+    provider = make_provider(make_info(mergeable_state="dirty"), diff="")
+    provider.get_all_bot_threads.return_value = [MagicMock()]
+
+    result = await make_engine(provider, auto_resolve_conversations=True).review_pr(URL)
+
+    assert result.skip_code == "merge_conflict"
+    provider.resolve_threads.assert_awaited_once()
