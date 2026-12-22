@@ -75,6 +75,22 @@ async def test_one_shot_invocation_is_locked_down(runner, fake_claude, monkeypat
     assert not Path(call["cwd"]).exists()
 
 
+@pytest.mark.parametrize("checkout", [None, "abc_1"])
+async def test_tools_are_denied_the_login_and_proc(fake_claude, monkeypatch, tmp_path, checkout):
+    (tmp_path / "checkouts" / "abc_1").mkdir(parents=True)
+    # The directory comes from the effective configuration, here the environment.
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "log[in]"))
+    runner = LocalRunner(fake_claude.command, checkout_dir=str(tmp_path / "checkouts"))
+    await runner.run(request(checkout=checkout))
+
+    call = fake_claude.calls()[0]
+    deny = json.loads(option(call["argv"], "--settings"))["permissions"]["deny"]
+    posix = (tmp_path / "log[in]").as_posix().replace("[in]", "\\[in\\]")
+    if posix[1] == ":":
+        posix = f"/{posix[0].lower()}{posix[2:]}"
+    assert deny == [f"Read(/{posix}/**)", "Read(//proc/**)"]
+
+
 async def test_api_key_mode_passes_only_the_api_key(fake_claude, monkeypatch, tmp_path):
     for name, value in PLANTED.items():
         monkeypatch.setenv(name, value)
