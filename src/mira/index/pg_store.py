@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """PostgreSQL-backed index store — implements the same interface as IndexStore.
 
 One shared database with `owner`/`repo` columns on every table for scoping.

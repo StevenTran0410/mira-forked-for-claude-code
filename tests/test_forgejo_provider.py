@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Tests for the Forgejo provider API (permissions and check runs).
 
 Forgejo has no Checks API; check runs are adapted onto commit statuses.

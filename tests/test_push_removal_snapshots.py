@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 import asyncio
 import json
 from types import SimpleNamespace

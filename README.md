@@ -1,3 +1,4 @@
+<!-- Modified by the Mira forked for Claude Code project; see NOTICE. -->
 # Mira forked for Claude Code
 
 Mira forked for Claude Code is a self-hosted AI code reviewer for pull requests. It can run reviews through the Claude Code CLI, or through any of the LLM providers inherited from Mira. You host it, and it keeps its indexes and review history in your own SQLite or Postgres database.

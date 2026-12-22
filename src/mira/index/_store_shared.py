@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Methods shared verbatim between SQLite and Postgres index stores.
 
 Both `IndexStore` and `PgIndexStore` mix this in. The methods here only call

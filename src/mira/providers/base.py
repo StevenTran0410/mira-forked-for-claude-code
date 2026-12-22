@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Abstract provider interface for code hosting platforms."""
 
 from __future__ import annotations

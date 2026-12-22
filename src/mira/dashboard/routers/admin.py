@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Dashboard admin routes"""
 
 from __future__ import annotations

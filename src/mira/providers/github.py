@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """GitHub provider using PyGithub."""
 
 from __future__ import annotations

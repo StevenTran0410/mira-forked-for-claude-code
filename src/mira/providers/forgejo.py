@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Forgejo provider using the Gitea-compatible REST API (`/api/v1`).
 
 Mirrors GitHubProvider but speaks Forgejo (Gitea-compatible): pull requests

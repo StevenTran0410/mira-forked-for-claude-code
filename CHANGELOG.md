@@ -1,3 +1,4 @@
+<!-- Modified by the Mira forked for Claude Code project; see NOTICE. -->
 # Changelog
 
 All notable changes to Mira are documented here. The format is based on

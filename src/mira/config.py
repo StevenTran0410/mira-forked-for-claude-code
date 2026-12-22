@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Configuration loading and validation for Mira."""
 
 from __future__ import annotations

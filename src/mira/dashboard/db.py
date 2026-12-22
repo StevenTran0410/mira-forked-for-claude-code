@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Application database for auth (users, sessions).
 
 Supports PostgreSQL via DATABASE_URL or SQLite fallback for local dev.

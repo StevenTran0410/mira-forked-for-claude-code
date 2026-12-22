@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Guard the dashboard's full route surface.
 
 The dashboard endpoints have thin behavioural coverage, so this snapshot is the

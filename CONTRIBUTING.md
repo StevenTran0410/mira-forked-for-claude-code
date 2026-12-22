@@ -1,3 +1,4 @@
+<!-- Modified by the Mira forked for Claude Code project; see NOTICE. -->
 # Contributing to Mira forked for Claude Code
 
 Thanks for your interest in contributing. This guide covers setup, the

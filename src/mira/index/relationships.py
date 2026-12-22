@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Org-level cross-repo relationship detection.
 
 Resolves external references from indexed repos into explicit edges,

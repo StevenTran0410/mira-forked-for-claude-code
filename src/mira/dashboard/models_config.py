@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Model resolution — reads from DB settings first, falls back to config.
 
 Model lists, pricing, and capabilities all come from

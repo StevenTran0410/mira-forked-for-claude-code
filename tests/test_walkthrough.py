@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Tests for walkthrough prompt builder, response parser, and markdown rendering."""
 
 from __future__ import annotations

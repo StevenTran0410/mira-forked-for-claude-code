@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Tests for the provider-profile registry (mira.llm.provider_profiles)."""
 
 from __future__ import annotations

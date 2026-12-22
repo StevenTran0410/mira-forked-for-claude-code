@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Operator instructions block (``review.custom_instructions``) for user-facing prompts."""
 
 from __future__ import annotations

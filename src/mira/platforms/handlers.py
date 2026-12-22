@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Platform-neutral webhook handlers — shared by the GitHub and GitLab
 webhook layers. Each takes a provider/auth and operates through the engine;
 none is tied to a specific platform's payload shape."""

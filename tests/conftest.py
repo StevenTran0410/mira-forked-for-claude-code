@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Shared test fixtures."""
 
 from __future__ import annotations
