@@ -189,6 +189,30 @@ class TestReviewEngine:
         mock_provider.post_review.assert_called_once()
 
     @pytest.mark.asyncio
+    async def test_cancelled_review_does_not_wait_for_the_walkthrough(
+        self, mock_llm: LLMProvider, mock_provider: AsyncMock
+    ):
+        import asyncio
+
+        started = asyncio.Event()
+
+        async def _hang(*_args, **_kwargs):
+            started.set()
+            await asyncio.sleep(3600)
+
+        mock_llm.walkthrough = AsyncMock(side_effect=_hang)
+        mock_llm.review = AsyncMock(side_effect=_hang)
+        engine = ReviewEngine(config=MiraConfig(), llm=mock_llm, provider=mock_provider)
+        task = asyncio.create_task(engine.review_pr("https://github.com/test/repo/pull/1"))
+        await started.wait()
+        await asyncio.sleep(0.1)
+
+        task.cancel()
+        done, _ = await asyncio.wait({task}, timeout=5)
+
+        assert done and task.cancelled()
+
+    @pytest.mark.asyncio
     async def test_no_post_when_no_comments(self, mock_provider: AsyncMock):
         llm = MagicMock(spec=LLMProvider)
         no_comments = json.dumps(
