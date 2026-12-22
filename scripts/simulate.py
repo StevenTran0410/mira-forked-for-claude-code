@@ -394,6 +394,13 @@ def first_review(sim: Simulation) -> int:
         inline == [("app/db.py", 2), ("app/stats.py", 2)],
         f"exactly two inline comments, at the planted lines: {inline}",
     )
+    shown = sim.api("GET", f"/api/review-jobs/{job['id']}")["findings"]
+    listed = sorted((f["path"], f["line"], f["severity"]) for f in shown)
+    sim.fact(
+        [(p, line) for p, line, _ in listed] == inline
+        and {s for _, _, s in listed} <= {"blocker", "warning", "suggestion", "nitpick"},
+        f"the dashboard shows the same two findings: {listed}",
+    )
     sim.fact(len(github.bot_reviews(APP, number)) == 1, "one review was posted")
     walkthroughs = [b for b in github.issue_comments(APP, number) if "Walkthrough" in b]
     sim.fact(len(walkthroughs) == 1, "one walkthrough comment")
