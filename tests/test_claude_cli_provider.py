@@ -7,6 +7,7 @@ import pytest
 
 from mira.claude_code import pause
 from mira.claude_code.cli import LocalRunner
+from mira.claude_code.types import ClaudeResult
 from mira.config import ClaudeConfig, LLMConfig
 from mira.dashboard import model_catalog, models_config
 from mira.exceptions import LLMError, NonRetriableLLMError, UsageLimitError
@@ -162,3 +163,15 @@ def test_no_silent_openrouter_default():
     chosen = LLMConfig(provider="claude-cli", model="opus")
     assert models_config.get_review_model(chosen) == "opus"
     assert models_config.get_review_model(LLMConfig()) == LLMConfig().model
+
+
+async def test_scoped_packages_survive_json_answers(fake_claude, tmp_path, monkeypatch):
+    llm = provider(fake_claude, tmp_path)
+    answer = {
+        "imports": ["@scope/pkg"],
+        "symbol_references": [{"source": "f", "calls": [{"path": "@app/a.ts", "symbol": "@x"}]}],
+        "external_refs": [{"kind": "npm", "target": "@org/service"}],
+    }
+    reply = ClaudeResult(text=json.dumps(answer))
+    monkeypatch.setattr(llm, "_run", AsyncMock(return_value=reply))
+    assert json.loads(await llm.complete(MESSAGES)) == answer
