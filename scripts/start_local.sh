@@ -48,30 +48,12 @@ echo "  MIRA_INDEX_DIR=${MIRA_INDEX_DIR}"
 
 # Start single server (dashboard API + webhooks on same port)
 echo "Starting Mira fork server on port 8100..."
-.venv/bin/python -c "
-import os, uvicorn
-from mira.dashboard.api import app
-
-# Mount webhook routes if GitHub App is configured
-app_id = os.environ.get('MIRA_GITHUB_APP_ID')
-private_key = os.environ.get('MIRA_GITHUB_PRIVATE_KEY')
-
-if app_id and private_key:
-    from mira.github_app.auth import GitHubAppAuth
-    from mira.github_app.webhooks import create_app as create_webhook_app
-    auth = GitHubAppAuth(app_id=app_id, private_key=private_key)
-    webhook_app = create_webhook_app(
-        app_auth=auth,
-        webhook_secret=os.environ.get('MIRA_WEBHOOK_SECRET', ''),
-        bot_name=os.environ.get('MIRA_BOT_NAME', 'mira-fork'),
-    )
-    app.mount('/github', webhook_app)
-    print('GitHub webhooks enabled at /github/webhook')
-else:
-    print('No MIRA_GITHUB_APP_ID set — webhooks disabled')
-
-uvicorn.run(app, host='0.0.0.0', port=8100)
-" &
+if [ -n "$MIRA_GITHUB_APP_ID" ] && [ -n "$MIRA_GITHUB_PRIVATE_KEY" ]; then
+  .venv/bin/mira serve --port 8100 &
+else
+  echo "No GitHub App credentials, webhooks disabled"
+  .venv/bin/python -m uvicorn mira.dashboard.api:app --host 0.0.0.0 --port 8100 &
+fi
 SERVER_PID=$!
 
 sleep 2
