@@ -80,7 +80,8 @@ def _read_deny(path: str) -> str:
     if posix[1:2] == ":":  # the CLI matches a Windows drive as /c/...
         posix = f"/{posix[0].lower()}{posix[2:]}"
     # A leading // anchors at the file system root; the rest is gitignore syntax.
-    return f"Read(/{re.sub(r'([*?\[\]])', r'\\\1', posix.rstrip('/'))}/**)"
+    escaped = re.sub(r"([*?\[\]])", r"\\\1", posix.rstrip("/"))
+    return f"Read(/{escaped}/**)"
 
 
 def _json_arg(value: Any) -> str:
@@ -370,6 +371,10 @@ class LocalRunner:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            # wait() needs every pipe at EOF, and a full pipe nobody reads stays paused.
+            for stream in (proc.stdout, proc.stderr):
+                while await stream.read(65536):
+                    pass
             await proc.wait()
 
     async def run(self, request: ClaudeRequest) -> ClaudeResult:
