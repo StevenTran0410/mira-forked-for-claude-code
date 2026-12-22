@@ -4,6 +4,7 @@
 // keeps working everywhere.
 
 import { activityApi } from "./api/activity"
+import { claudeApi } from "./api/claude"
 import { contributorsApi } from "./api/contributors"
 import { packagesApi } from "./api/packages"
 import { relationshipsApi } from "./api/relationships"
@@ -33,4 +34,5 @@ export const api = {
   ...webhooksApi,
   ...contributorsApi,
   ...reviewInsightsApi,
+  ...claudeApi,
 }
