@@ -107,7 +107,8 @@ function AppShell() {
     const checkInitial = async () => {
       try {
         // Sync DB with GitHub installations (catches missed webhooks)
-        await api.syncRepos().catch(() => {})
+        const settings = await api.getClaudeSettings().catch(() => null)
+        if (settings?.facts.github_app) await api.syncRepos().catch(() => {})
 
         if (cancelled) return
 

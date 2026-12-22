@@ -1,5 +1,5 @@
 import { ExternalLink } from "lucide-react"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router"
 
 import { StateBadge, Time } from "@/components/dashboard/job-state"
@@ -53,7 +53,7 @@ export function ReviewsPage() {
   const [params, setParams] = useSearchParams()
   const state = params.get("state") ?? ""
   const repo = params.get("repo") ?? ""
-  const page = Math.max(Number(params.get("page")) || 1, 1)
+  const page = Math.max(Math.floor(Number(params.get("page"))) || 1, 1)
 
   const [list, setList] = useState<{ jobs: ReviewJob[]; total: number }>()
   const [summary, setSummary] = useState<ReviewJobSummary>()
@@ -64,26 +64,29 @@ export function ReviewsPage() {
     []
   )
 
-  const load = useCallback(
-    () =>
-      Promise.all([
-        api.listReviewJobs({
-          state,
-          repo,
-          limit: PAGE_SIZE,
-          offset: (page - 1) * PAGE_SIZE,
-        }),
-        api.getReviewJobSummary(),
-      ]).then(
-        ([jobs, totals]) => {
-          setList(jobs)
-          setSummary(totals)
-          setError("")
-        },
-        () => setError("Could not load the reviews.")
-      ),
-    [state, repo, page]
-  )
+  const latest = useRef(0)
+  const load = useCallback(() => {
+    const request = ++latest.current
+    return Promise.all([
+      api.listReviewJobs({
+        state,
+        repo,
+        limit: PAGE_SIZE,
+        offset: (page - 1) * PAGE_SIZE,
+      }),
+      api.getReviewJobSummary(),
+    ]).then(
+      ([jobs, totals]) => {
+        if (request !== latest.current) return
+        setList(jobs)
+        setSummary(totals)
+        setError("")
+      },
+      () => {
+        if (request === latest.current) setError("Could not load the reviews.")
+      }
+    )
+  }, [state, repo, page])
 
   useEffect(() => {
     load()
@@ -326,6 +329,7 @@ function JobTable({ jobs }: { jobs: ReviewJob[] }) {
                   <Link
                     to={`/reviews/${job.id}`}
                     title={title}
+                    dir="auto"
                     className="truncate font-medium hover:underline"
                     onClick={(e) => e.stopPropagation()}
                   >

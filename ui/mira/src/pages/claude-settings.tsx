@@ -95,6 +95,7 @@ function ClaudeSettingsContent() {
       const raw = err instanceof Error ? err.message : String(err)
       try {
         const { detail } = JSON.parse(raw.replace(/^API error \d+: /, ""))
+        if (!detail.message) throw new Error("not a field error")
         setError({ field: detail.field, message: detail.message })
       } catch {
         setError({ field: "", message: "Could not save the settings." })
