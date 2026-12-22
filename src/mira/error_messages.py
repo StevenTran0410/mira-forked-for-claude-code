@@ -194,6 +194,17 @@ LLM_ERROR_MESSAGES: dict[str, ErrorMessage] = {
         full="Claude checkout rejected: {detail}",
         safe="The repository checkout could not be opened",
     ),
+    "claude_checkout_failed": ErrorMessage(
+        full="Could not prepare the repository checkout: {detail}",
+        safe="The repository checkout could not be prepared: {detail}",
+    ),
+    "claude_engine_unsupported": ErrorMessage(
+        full="The Claude Code engine only reviews GitHub pull requests",
+        safe=(
+            "The Claude Code engine only reviews GitHub pull requests. "
+            "Set the review engine to builtin for this repository"
+        ),
+    ),
 }
 
 
