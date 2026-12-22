@@ -306,8 +306,9 @@ def _build_file_summary(path: str, content: str, file_data: dict[str, Any]) -> F
 
 def _indexing_temperature_kwargs(llm: Any) -> dict[str, Any]:
     config = llm.config
-    if config.provider in {"bedrock", "codex-cli", "codex_cli", "codex"}:
-        # Bedrock uses the established 0.0 for summaries. Codex CLI manages sampling itself.
+    cli_providers = {"codex-cli", "codex_cli", "codex", "claude-cli", "claude_cli", "claude"}
+    if config.provider == "bedrock" or config.provider in cli_providers:
+        # Bedrock uses the established 0.0 for summaries. The CLIs manage sampling themselves.
         return {"temperature": 0.0}
     if config.indexing_temperature == "omit":
         return {"omit_temperature": True}

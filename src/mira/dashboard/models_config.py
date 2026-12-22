@@ -104,13 +104,21 @@ def estimate_indexing_cost(file_count: int, model: str) -> dict:
     }
 
 
+def _default_model(config: LLMConfig, claude_alias: str) -> str:
+    """``config.model``, except that its built-in OpenRouter id never reaches Claude Code."""
+    claude = config.provider in {"claude-cli", "claude_cli", "claude"}
+    if claude and "model" not in config.model_fields_set:
+        return claude_alias
+    return config.model
+
+
 def get_indexing_model(config: LLMConfig, db_value: str | None = None) -> str:
     """Resolve the indexing model: DB → config.indexing_model → config.model."""
     if db_value:
         return db_value
     if config.indexing_model:
         return config.indexing_model
-    return config.model
+    return _default_model(config, "haiku")
 
 
 def get_review_model(config: LLMConfig, db_value: str | None = None) -> str:
@@ -119,7 +127,7 @@ def get_review_model(config: LLMConfig, db_value: str | None = None) -> str:
         return db_value
     if config.review_model:
         return config.review_model
-    return config.model
+    return _default_model(config, "sonnet")
 
 
 def get_security_model(
