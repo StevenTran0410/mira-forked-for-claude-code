@@ -335,4 +335,12 @@ async def checkout(
             with suppress(BaseException):
                 await asyncio.shield(worker)
         _remove(archive)
-        await _remove_when_free(root)
+        removal = asyncio.ensure_future(_remove_when_free(root))
+        cancelled: asyncio.CancelledError | None = None
+        while not removal.done():
+            try:
+                await asyncio.shield(removal)
+            except asyncio.CancelledError as exc:  # shutdown may ask twice
+                cancelled = exc
+        if cancelled:
+            raise cancelled
