@@ -354,6 +354,10 @@ class LocalRunner:
             await proc.wait()
 
     async def run(self, request: ClaudeRequest) -> ClaudeResult:
+        if request.auth_mode and request.auth_mode != self.auth_mode:
+            raise claude_error(
+                "claude_auth_mode_mismatch", expected=request.auth_mode, actual=self.auth_mode
+            )
         if not _MODEL.fullmatch(request.model):
             raise claude_error(
                 "claude_model_unavailable", model=request.model, detail="invalid model name"

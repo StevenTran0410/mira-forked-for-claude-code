@@ -12,6 +12,7 @@ import click
 
 from mira import __version__
 from mira.branding import DEFAULT_MENTION, PRODUCT_NAME, SHORT_NAME
+from mira.claude_code.policy import check_pr
 from mira.claude_code.settings import claude_config, engine_for
 from mira.config import load_config
 from mira.core.claude_reviewer import ClaudeReviewer
@@ -249,6 +250,23 @@ def review(
             raise click.UsageError(
                 f"Unknown provider type {provider_type!r}. Available providers: {available}"
             ) from err
+
+        # No owner or repo: the CLI takes the engine from the config, not from a repo.
+        try:
+            blocked, _ = asyncio.run(
+                check_pr(
+                    config,
+                    github_provider,
+                    platform=provider_type,
+                    owner="",
+                    repo="",
+                    pr_url=pr_url,
+                )
+            )
+        except MiraError as e:
+            raise click.ClickException(str(e)) from e
+        if blocked:
+            raise click.ClickException(blocked.reason)
 
     reviewer = None
     # A local review (--base) must not read the dashboard.

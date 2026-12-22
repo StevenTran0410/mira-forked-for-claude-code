@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import gzip
 import logging
 import os
 import re
@@ -37,6 +38,9 @@ MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
 STALE_SECONDS = 24 * 3600
 _MAX_MEMBERS = 4 * MAX_FILES
 _MAX_NOTES = 100
+_MAX_DEPTH = 100
+# Tar and pax headers, which no member size accounts for.
+_MAX_HEADER_BYTES = 256 * 1024 * 1024
 _DOWNLOAD_TIMEOUT = 15 * 60
 _MAX_REDIRECTS = 5
 _DOWNLOAD_PREFIX = ".download-"
@@ -135,6 +139,9 @@ def _safe_parts(name: str) -> list[str] | None:
     if any(part in ("", ".", "..") for part in parts):
         return None
     parts = parts[1:]
+    # Creating and removing a tree recurses once per level.
+    if len(parts) > _MAX_DEPTH:
+        return None
     for part in parts:
         if (
             _WINDOWS_INVALID.search(part)
@@ -145,6 +152,21 @@ def _safe_parts(name: str) -> list[str] | None:
         ):
             return None
     return parts or None
+
+
+class _Capped:
+    """The unpacked stream, refused once it grows past what the limits allow."""
+
+    def __init__(self, source: gzip.GzipFile) -> None:
+        self._source = source
+        self._left = MAX_TOTAL_BYTES + _MAX_HEADER_BYTES
+
+    def read(self, size: int = -1) -> bytes:
+        data = self._source.read(size)
+        self._left -= len(data)
+        if self._left < 0:
+            raise _failed("the repository is too large")
+        return data
 
 
 def _extract(archive: Path, root: Path, stop: threading.Event) -> list[str]:
@@ -160,43 +182,50 @@ def _extract(archive: Path, root: Path, stop: threading.Event) -> list[str]:
             omitted += 1
 
     # Stream mode: members are read once, in order.
-    with tarfile.open(archive, mode="r|gz") as tar:
-        for member in tar:
-            if stop.is_set():
-                break
-            members += 1
-            total += max(member.size, 0)
-            if members > _MAX_MEMBERS:
-                raise _failed("the repository has too many entries")
-            if total > MAX_TOTAL_BYTES:
-                raise _failed("the repository is too large")
-            # Links, devices and sparse files are never written.
-            if not member.isreg() or member.issparse():
-                continue
-            files += 1
-            if files > MAX_FILES:
-                raise _failed("the repository has too many files")
-            parts = _safe_parts(member.name)
-            if parts is None:
-                continue
-            shown = "/".join(parts)
-            if member.size > MAX_FILE_BYTES:
-                note(f"left out (over {MAX_FILE_BYTES // (1024 * 1024)} MB): {shown}")
-                continue
-            source = tar.extractfile(member)
-            if source is None:
-                continue
-            target = root.joinpath(*parts)
-            try:
-                target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
-                # Exclusive: an earlier entry is never overwritten, on any file system.
-                with open(target, "xb") as handle:
-                    shutil.copyfileobj(source, handle)
-                os.chmod(target, 0o444)
-            except (OSError, ValueError) as exc:
-                if getattr(exc, "errno", None) == errno.ENOSPC:
-                    raise _failed("no disk space is left") from exc
-                note(f"left out (could not be written): {shown}")
+    # GzipFile, not "r|gz": tarfile's own reader accepts a truncated stream.
+    with gzip.open(archive) as unpacked:
+        data: Any = _Capped(unpacked)
+        with tarfile.open(fileobj=data, mode="r|") as tar:
+            for member in tar:
+                if stop.is_set():
+                    break
+                members += 1
+                total += max(member.size, 0)
+                if members > _MAX_MEMBERS:
+                    raise _failed("the repository has too many entries")
+                if total > MAX_TOTAL_BYTES:
+                    raise _failed("the repository is too large")
+                # Links, devices and sparse files are never written.
+                if not member.isreg() or member.issparse():
+                    continue
+                files += 1
+                if files > MAX_FILES:
+                    raise _failed("the repository has too many files")
+                parts = _safe_parts(member.name)
+                if parts is None:
+                    continue
+                # A name that is not UTF-8 would break the request that lists it.
+                shown = "/".join(parts).encode("utf-8", errors="replace").decode("utf-8")
+                if member.size > MAX_FILE_BYTES:
+                    note(f"left out (over {MAX_FILE_BYTES // (1024 * 1024)} MB): {shown}")
+                    continue
+                source = tar.extractfile(member)
+                if source is None:
+                    continue
+                target = root.joinpath(*parts)
+                try:
+                    target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+                    # Exclusive: an earlier entry is never overwritten, on any file system.
+                    with open(target, "xb") as handle:
+                        shutil.copyfileobj(source, handle)
+                    os.chmod(target, 0o444)
+                except (OSError, ValueError) as exc:
+                    if getattr(exc, "errno", None) == errno.ENOSPC:
+                        raise _failed("no disk space is left") from exc
+                    note(f"left out (could not be written): {shown}")
+        # Reading to the end makes gzip check that nothing is missing.
+        while not stop.is_set() and data.read(1 << 20):
+            pass
     for directory, _, _ in os.walk(root):
         os.chmod(directory, 0o755)
     if omitted:
@@ -273,7 +302,16 @@ async def checkout(
             )
             worker = asyncio.ensure_future(asyncio.to_thread(_extract, archive, root, stop))
             notes = await asyncio.shield(worker)
-        except (httpx.HTTPError, tarfile.TarError, OSError, EOFError, TimeoutError) as exc:
+        except (
+            httpx.HTTPError,
+            httpx.InvalidURL,
+            tarfile.TarError,
+            OSError,
+            EOFError,
+            TimeoutError,
+            # tarfile recurses once per chained long-name header.
+            RecursionError,
+        ) as exc:
             # The exception text may carry a signed download URL.
             raise _failed(type(exc).__name__) from exc
         archive.unlink(missing_ok=True)
@@ -281,7 +319,8 @@ async def checkout(
     finally:
         # The thread cannot be cancelled: stop it before deleting what it writes.
         stop.set()
-        if worker is not None and not worker.done():
+        # A second cancel must not abandon the wait either.
+        while worker is not None and not worker.done():
             with suppress(BaseException):
                 await asyncio.shield(worker)
         _remove(archive)

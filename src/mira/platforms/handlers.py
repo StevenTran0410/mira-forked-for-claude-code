@@ -13,7 +13,7 @@ from typing import Any
 from jinja2 import Environment, FileSystemLoader
 
 from mira.branding import DEFAULT_MENTION, DOCS_URL, SHORT_NAME
-from mira.claude_code.policy import check_pr, repo_engine
+from mira.claude_code.policy import check_pr, only_author, repo_engine
 from mira.claude_code.settings import claude_config, engine_for
 from mira.config import load_config
 from mira.core.claude_reviewer import ClaudeReviewer
@@ -618,6 +618,7 @@ async def run_pr_merged_learning(
                         store,
                         indexing_llm,
                         include_author_metadata=config.llm.include_author_metadata,
+                        only_pr_author=only_author(config),
                     )
             except Exception as exc:
                 logger.warning("LLM rule synthesis failed for %s: %s", pr_url, exc)

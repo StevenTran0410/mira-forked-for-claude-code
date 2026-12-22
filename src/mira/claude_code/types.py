@@ -36,6 +36,8 @@ class ClaudeRequest(BaseModel):
     checkout: str | None = None
     max_turns: int = Field(default=6, ge=1, le=200)
     timeout_seconds: int = Field(default=900, gt=0, le=7200)
+    # What the caller's subscription rule assumed; a runner set up otherwise refuses.
+    auth_mode: AuthMode | None = None
 
 
 class ClaudeResult(BaseModel):

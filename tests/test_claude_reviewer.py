@@ -67,8 +67,8 @@ async def test_rules_are_trusted_and_pr_text_is_data(setup):
     )
     await reviewer.review(FILES, context, checkout)
     call = fake.calls()[0]
-    assert "LEARNED" in call["system_prompt"] and "CUSTOM" in call["system_prompt"]
-    for text in ("PR TITLE", "CONVENTIONS"):
+    assert "CUSTOM" in call["system_prompt"]
+    for text in ("PR TITLE", "CONVENTIONS", "LEARNED"):
         assert text in call["stdin"] and text not in call["system_prompt"]
 
 

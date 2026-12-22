@@ -198,6 +198,13 @@ LLM_ERROR_MESSAGES: dict[str, ErrorMessage] = {
         full="Could not prepare the repository checkout: {detail}",
         safe="The repository checkout could not be prepared: {detail}",
     ),
+    "claude_auth_mode_mismatch": ErrorMessage(
+        full="The server expects Claude auth mode {expected}, the runner is set to {actual}",
+        safe=(
+            "The Claude runner's auth mode differs from the server's. "
+            "Set MIRA_CLAUDE_AUTH to the same value on both"
+        ),
+    ),
     "claude_engine_unsupported": ErrorMessage(
         full="The Claude Code engine only reviews GitHub pull requests",
         safe=(
