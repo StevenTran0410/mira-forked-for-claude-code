@@ -16,6 +16,7 @@ from mira.core.engine import ReviewEngine
 from mira.core.git_snapshot import GitSnapshot
 from mira.exceptions import MiraError
 from mira.llm import create_llm
+from mira.llm.claude_cli import ClaudeCLIProvider
 from mira.models import ReviewResult, Severity
 
 
@@ -210,15 +211,13 @@ def review(
 
     from mira.dashboard.models_config import llm_config_for
 
-    llm = create_llm(
-        llm_config_for("review", config.llm, use_dashboard=use_dashboard), config.claude
-    )
-    indexing_llm = create_llm(
-        llm_config_for("indexing", config.llm, use_dashboard=use_dashboard), config.claude
-    )
-    security_llm = create_llm(
-        llm_config_for("security", config.llm, use_dashboard=use_dashboard), config.claude
-    )
+    llm = create_llm(llm_config_for("review", config.llm, use_dashboard=use_dashboard))
+    indexing_llm = create_llm(llm_config_for("indexing", config.llm, use_dashboard=use_dashboard))
+    security_llm = create_llm(llm_config_for("security", config.llm, use_dashboard=use_dashboard))
+    # Otherwise the provider reloads config without the --config file.
+    for provider in (llm, indexing_llm, security_llm):
+        if isinstance(provider, ClaudeCLIProvider):
+            provider.claude = config.claude
 
     git_token = token or github_token
     github_provider = None
