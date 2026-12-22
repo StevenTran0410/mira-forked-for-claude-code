@@ -16,6 +16,8 @@ from mira.models import (
 
 CheckConclusion = Literal["success", "failure", "neutral"]
 CHECK_RUN_NAME = "Mira"
+# Outcomes where nothing was reviewed; hosts without "neutral" must not show them as passed.
+NOT_REVIEWED_TITLES = frozenset({"Code Review Paused", "Code Review Skipped"})
 
 
 class BaseProvider(abc.ABC):

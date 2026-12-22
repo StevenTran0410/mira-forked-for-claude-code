@@ -43,7 +43,7 @@ from mira.platforms.bitbucket.auth import (
     user_handle,
     user_identifiers,
 )
-from mira.providers.base import CHECK_RUN_NAME, BaseProvider, CheckConclusion
+from mira.providers.base import CHECK_RUN_NAME, NOT_REVIEWED_TITLES, BaseProvider, CheckConclusion
 from mira.providers.formatting import format_comment_body, format_key_issues
 
 logger = logging.getLogger(__name__)
@@ -791,7 +791,8 @@ class BitbucketProvider(BaseProvider):
         if run_id is None or not pr_info.head_sha or not pr_info.url:
             return
         description = f"{summary} ({details})" if summary and details else summary or details
-        await self._post_build_status(pr_info, self._BUILD_STATES[conclusion], description)
+        state = "STOPPED" if title in NOT_REVIEWED_TITLES else self._BUILD_STATES[conclusion]
+        await self._post_build_status(pr_info, state, description)
 
     # ── description / labels ────────────────────────────────────────
 
