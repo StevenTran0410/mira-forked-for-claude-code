@@ -224,7 +224,8 @@ class RelationshipStore:
                 from mira.dashboard.api import _app_db
 
                 for repo_record in _app_db.list_repos():
-                    if repo_record.status == "ready":
+                    # A partial index still carries real cross-repo references.
+                    if repo_record.status in ("ready", "incomplete"):
                         full_name = f"{repo_record.owner}/{repo_record.repo}"
                         try:
                             self._stores[full_name] = IndexStore.open(
@@ -278,9 +279,8 @@ class RelationshipStore:
         for source_repo, store in self._stores.items():
             all_targets = store.get_all_external_targets()
             all_refs_by_target: dict[str, list[ExternalRef]] = {}
-            for path in store.all_paths():
-                for ref in store._load_external_refs(path):
-                    all_refs_by_target.setdefault(ref.target, []).append(ref)
+            for ref in store.get_all_external_refs():
+                all_refs_by_target.setdefault(ref.target, []).append(ref)
 
             for target_str in all_targets:
                 matched_repo = self._match_target_to_repo(target_str, known, short_to_full)
