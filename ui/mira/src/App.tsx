@@ -137,33 +137,46 @@ function AppShell() {
     checkInitial()
 
     // Subscribe to SSE for real-time events
-    eventSource = new EventSource(`${API_BASE}/api/events`, {
-      withCredentials: true,
-    })
+    const subscribe = () => {
+      eventSource = new EventSource(`${API_BASE}/api/events`, {
+        withCredentials: true,
+      })
 
-    eventSource.addEventListener("install_created", () => {
-      setShowInstallPopup(true)
-    })
+      eventSource.addEventListener("install_created", () => {
+        setShowInstallPopup(true)
+      })
 
-    eventSource.addEventListener("repos_added", () => {
-      setShowInstallPopup(true)
-    })
+      eventSource.addEventListener("repos_added", () => {
+        setShowInstallPopup(true)
+      })
 
-    eventSource.addEventListener("uninstall_pending", (e) => {
-      try {
-        const data = JSON.parse((e as MessageEvent).data)
-        setPendingUninstall({
-          installation_id: data.installation_id,
-          owner: data.owner,
-        })
-      } catch {
-        // ignore
-      }
-    })
+      eventSource.addEventListener("uninstall_pending", (e) => {
+        try {
+          const data = JSON.parse((e as MessageEvent).data)
+          setPendingUninstall({
+            installation_id: data.installation_id,
+            owner: data.owner,
+          })
+        } catch {
+          // ignore
+        }
+      })
+    }
+    subscribe()
+
+    // A page kept in the back/forward cache would hold one of the six connections per host.
+    const onPageHide = () => eventSource?.close()
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) subscribe()
+    }
+    window.addEventListener("pagehide", onPageHide)
+    window.addEventListener("pageshow", onPageShow)
 
     return () => {
       cancelled = true
       eventSource?.close()
+      window.removeEventListener("pagehide", onPageHide)
+      window.removeEventListener("pageshow", onPageShow)
     }
   }, [user])
 
