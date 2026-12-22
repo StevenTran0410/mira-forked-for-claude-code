@@ -23,6 +23,7 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from mira.branding import DEFAULT_MENTION, PRODUCT_NAME
 from mira.claude_code.checkout import sweep_stale
 from mira.config import load_config
 from mira.exceptions import ProviderError
@@ -89,7 +90,7 @@ def _register_provider_factories(
 def create_app(
     app_auth: GitHubAppAuth | None = None,
     webhook_secret: str | None = None,
-    bot_name: str = "miracodeai",
+    bot_name: str = DEFAULT_MENTION,
     *,
     gitlab_auth: Any = None,
     gitlab_webhook_secret: str | None = None,
@@ -208,7 +209,7 @@ def create_app(
     auths = {"gitlab": gitlab_auth, "forgejo": forgejo_auth, "bitbucket": bitbucket_auth}
     register_index_runner(partial(resume_index, app_auth=app_auth, auths=auths))
 
-    app = FastAPI(title="Mira", lifespan=lifespan)
+    app = FastAPI(title=PRODUCT_NAME, lifespan=lifespan)
 
     @app.get("/health")
     async def health() -> dict[str, str]:

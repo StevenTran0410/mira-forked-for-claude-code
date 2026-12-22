@@ -1,6 +1,6 @@
-# Mira Features
+# Features
 
-Mira is a self-hostable, fully open-source AI code reviewer. Everything below is included — no paid tier, no license key, no upsell prompts. The project is licensed under [Apache 2.0](LICENSE).
+Mira forked for Claude Code is a self-hostable, open-source AI code reviewer. The list below is inherited from upstream Mira; what this fork adds is listed in the [README](README.md). The project is licensed under [Apache 2.0](LICENSE).
 
 ## Review engine
 
@@ -43,7 +43,7 @@ Mira is a self-hostable, fully open-source AI code reviewer. Everything below is
 
 ## Learning from feedback
 
-- `@miracodeai reject` thread resolution with feedback-event recording
+- `@<bot> reject` thread resolution with feedback-event recording
 - Deterministic rule synthesis from reject signals
 - LLM-powered synthesis of human review patterns from merged PRs (extracts recurring themes from human reviewer comments)
 - Feedback stats API for inspecting the learning loop
@@ -61,7 +61,7 @@ Mira is a self-hostable, fully open-source AI code reviewer. Everything below is
 
 ## Bring your own LLM
 
-- Any provider available through OpenRouter — Anthropic, OpenAI, Google Gemini, DeepSeek, and more — so you pay your provider directly with no Mira markup
+- Any provider available through OpenRouter — Anthropic, OpenAI, Google Gemini, DeepSeek, and more — so you pay your provider directly with no markup
 - Any OpenAI-compatible endpoint via `llm.base_url` — vLLM, Ollama, LiteLLM proxy, LocalAI, llama.cpp, Together, Fireworks, Groq
 - AWS Bedrock as a direct backend (Converse API, standard AWS credential chain)
 - Separate model configuration for indexing (cheap) vs review (powerful)
@@ -79,7 +79,7 @@ Mira is a self-hostable, fully open-source AI code reviewer. Everything below is
 - Review event stream
 - Threaded PR activity timeline: each review pass with its comments and the human replies nested under them
 - Review page (admin): stale/waiting PRs, reviewer-responsiveness leaderboard, throughput trends, rubber-stamp detection, open-PR status board
-- Contributor analytics: authoring stats, year-long contribution heatmap, and Mira's review-quality signal per contributor
+- Contributor analytics: authoring stats, year-long contribution heatmap, and a review-quality signal per contributor
 - Pending-uninstall review queue
 
 ## Configuration
@@ -102,7 +102,6 @@ Mira is a self-hostable, fully open-source AI code reviewer. Everything below is
 - SQLite backend (default, zero-config)
 - PostgreSQL backend for horizontal scale
 - Single-image Docker deployment
-- Reference deploy configs: Railway, Fly.io, Render
 - Self-hostable on any platform that runs Docker — no phone-home, no required telemetry
 
 ## Admin and setup

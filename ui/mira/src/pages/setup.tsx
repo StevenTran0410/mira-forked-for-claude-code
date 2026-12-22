@@ -1,3 +1,4 @@
+import { PRODUCT_NAME } from "@/lib/branding"
 import { Loader2 } from "lucide-react"
 import { useEffect, useState } from "react"
 import { useNavigate } from "react-router"
@@ -57,10 +58,9 @@ export function SetupPage() {
   return (
     <div className="mx-auto max-w-lg space-y-6 px-4 py-16">
       <div className="text-center">
-        <img src="/logo.png" alt="Mira" className="mx-auto mb-4 hidden h-12 w-12 dark:block" />
-        <img src="/logo-light.png" alt="Mira" className="mx-auto mb-4 h-12 w-12 dark:hidden" />
+        <img src="/logo.svg" alt="" className="mx-auto mb-4 h-12 w-12" />
         <h1 className="text-2xl font-semibold tracking-tight">
-          Welcome to Mira
+          Welcome to {PRODUCT_NAME}
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           Choose which models to use for indexing and reviews

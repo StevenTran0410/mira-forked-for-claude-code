@@ -23,6 +23,8 @@ from urllib.parse import ParseResult, urlparse
 import httpx
 from pydantic import BaseModel, Field, field_validator
 
+from mira.branding import SHORT_NAME
+
 logger = logging.getLogger(__name__)
 
 # ── Event types ──────────────────────────────────────────────────────────────
@@ -37,7 +39,7 @@ AVAILABLE_EVENTS: list[dict[str, str]] = [
     {
         "value": REVIEW_COMPLETED,
         "label": "Review completed",
-        "description": "After Mira finishes reviewing a pull request.",
+        "description": f"After {SHORT_NAME} finishes reviewing a pull request.",
     },
     {
         "value": REVIEW_HIGH_SEVERITY,
@@ -157,7 +159,7 @@ def _message(event: str, data: dict[str, Any]) -> tuple[str, str, str]:
         outcome = data.get("outcome")
         if isinstance(outcome, dict):
             warning = outcome.get("status") != "complete" or outcome.get("coverage") != "complete"
-            title = f"{'⚠️' if warning else '✅'} Mira reviewed {pr_ref}"
+            title = f"{'⚠️' if warning else '✅'} {SHORT_NAME} reviewed {pr_ref}"
             body = (
                 f"*<{pr_url}|{pr_ref}>* — {outcome.get('retained', comments)} retained, "
                 f"{outcome.get('delivered', 0)} confirmed delivered, "
@@ -167,7 +169,7 @@ def _message(event: str, data: dict[str, Any]) -> tuple[str, str, str]:
                 f"finding delivery {outcome.get('status', 'unknown')}."
             )
             return title, body, "ECB22E" if warning else "2EB67D"
-        title = f"✅ Mira reviewed {pr_ref}"
+        title = f"✅ {SHORT_NAME} reviewed {pr_ref}"
         body = f"*<{pr_url}|{pr_ref}>* — {comments} comment(s), {issues} key issue(s)"
         return title, body, "2EB67D"
 
@@ -175,24 +177,24 @@ def _message(event: str, data: dict[str, Any]) -> tuple[str, str, str]:
         issues = data.get("key_issues", 0)
         sev = data.get("severities") or {}
         breakdown = ", ".join(f"{n} {name}" for name, n in sev.items()) or f"{issues} issue(s)"
-        title = f"🛑 Mira found high-severity issues in {pr_ref}"
+        title = f"🛑 {SHORT_NAME} found high-severity issues in {pr_ref}"
         body = f"*<{pr_url}|{pr_ref}>* — {breakdown}"
         return title, body, "E01E5A"
 
     if event == REVIEW_FAILED:
         err = data.get("error", "unknown error")
-        title = f"❌ Mira review failed for {pr_ref}"
+        title = f"❌ {SHORT_NAME} review failed for {pr_ref}"
         body = f"*<{pr_url}|{pr_ref}>* — review failed: {err}"
         return title, body, "E01E5A"
 
     if event == INDEXING_COMPLETED:
         files = data.get("files_indexed", 0)
-        title = f"📚 Mira finished indexing {repo}"
+        title = f"📚 {SHORT_NAME} finished indexing {repo}"
         body = f"*{repo}* is indexed — {files} file(s) ready for cross-repo context."
         return title, body, "2EB67D"
 
     # Fallback for unknown events — still deliver something useful.
-    return f"Mira: {event}", f"Event `{event}` for {repo or 'Mira'}.", "5B6770"
+    return f"{SHORT_NAME}: {event}", f"Event `{event}` for {repo or SHORT_NAME}.", "5B6770"
 
 
 def render(event: str, data: dict[str, Any], fmt: str) -> dict[str, Any]:

@@ -47,7 +47,7 @@ class TestBuildReviewPrompt:
         config = MiraConfig()
         messages = build_review_prompt(files, config)
         system = _system_text(messages)
-        assert "Mira" in system
+        assert "You are a code reviewer" in system
         assert "submit_review" in system
         assert "blocker" in system
 

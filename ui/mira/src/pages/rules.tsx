@@ -1,3 +1,4 @@
+import { SHORT_NAME } from "@/lib/branding"
 import { BookOpen, Globe, Pencil, Plus, Power, Trash2 } from "lucide-react"
 import { useEffect, useState } from "react"
 
@@ -171,7 +172,7 @@ export function RulesPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Custom Rules</h1>
         <p className="text-sm text-muted-foreground">
-          Define review rules that Mira follows when reviewing code. Global
+          Define review rules that {SHORT_NAME} follows when reviewing code. Global
           rules apply to all repos. Per-repo rules apply to a single repo.
           {!canEdit && " Only admins can change them."}
         </p>
@@ -332,7 +333,7 @@ function RuleForm({
       />
       <Textarea
         className="min-h-[120px] font-mono text-sm"
-        placeholder="Rule description — tell Mira what to look for or avoid..."
+        placeholder={`Rule description — tell ${SHORT_NAME} what to look for or avoid...`}
         value={editing.content}
         onChange={(e) => setEditing({ ...editing, content: e.target.value })}
       />

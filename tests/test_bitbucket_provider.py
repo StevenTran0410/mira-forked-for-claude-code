@@ -1004,7 +1004,7 @@ class TestReviewBuildStatus:
                 {
                     "key": "mira-review",
                     "state": "INPROGRESS",
-                    "name": "Mira review",
+                    "name": "Mira fork review",
                     "url": "https://bitbucket.org/acme/widgets/pull-requests/7",
                     "description": "Mira is analyzing…",
                 },

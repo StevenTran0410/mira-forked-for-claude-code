@@ -12,6 +12,7 @@ from typing import Literal
 from fastapi import HTTPException, Request
 from fastapi import Response as FastAPIResponse
 
+from mira.branding import SHORT_NAME
 from mira.dashboard import api as _api
 from mira.dashboard import queries as _queries
 from mira.dashboard.api import (
@@ -659,7 +660,7 @@ def set_branch_policy(
     record = _pick_platform_record(records) if records else None
     if record is None:
         raise HTTPException(
-            status_code=404, detail="Repository not registered with this Mira instance"
+            status_code=404, detail=f"Repository not registered with this {SHORT_NAME} instance"
         )
     # Only override uses branches; don't persist stale values for inherit/disable.
     blob = json.dumps({"mode": body.mode, "branches": branches})

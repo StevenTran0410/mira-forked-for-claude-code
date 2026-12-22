@@ -6,11 +6,13 @@ COPY ui/mira/package.json ui/mira/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 RUN npm install --global --no-audit --no-fund "@openai/codex@${CODEX_VERSION}"
 COPY ui/mira/ ./
+# The UI imports the branding file by its repo-relative path.
+COPY src/mira/branding.json /src/mira/branding.json
 RUN npm run build
 
 # ── Stage 2: backend + bundled UI ─────────────────────────────────
 FROM python:3.12-slim
-LABEL org.opencontainers.image.source="https://github.com/miracodeai/mira"
+LABEL org.opencontainers.image.source="https://github.com/StevenTran0410/mira-forked-for-claude-code"
 LABEL org.opencontainers.image.description="Self-hostable AI code reviewer"
 LABEL org.opencontainers.image.licenses="Apache-2.0"
 

@@ -12,6 +12,7 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader
 
+from mira.branding import DEFAULT_MENTION, DOCS_URL, SHORT_NAME
 from mira.claude_code.policy import check_pr, repo_engine
 from mira.claude_code.settings import claude_config, engine_for
 from mira.config import load_config
@@ -93,21 +94,21 @@ def _open_store(owner: str, repo: str, platform: str = "github") -> IndexStore:
 def _help_message(bot_name: str) -> str:
     """Markdown help comment listing every command Mira understands."""
     return (
-        f"### Mira commands\n\n"
+        f"### {SHORT_NAME} commands\n\n"
         f"Mention `@{bot_name}` in a PR comment followed by one of these verbs:\n\n"
         f"| Command | What it does |\n"
         f"|---|---|\n"
         f"| `@{bot_name} review` | Re-run the full review on this PR. Useful after force-pushes or when you want a fresh pass. |\n"
         f"| `@{bot_name} review-rest` | Review files that were skipped or not reviewed because a chunk failed. Aliases: `rest`, `continue`. |\n"
-        f"| `@{bot_name} pause` | Pause Mira on this PR. No more reviews until you resume. Adds a `mira-paused` label. |\n"
-        f"| `@{bot_name} resume` | Resume Mira on a paused PR and re-review the latest diff. |\n"
+        f"| `@{bot_name} pause` | Pause {SHORT_NAME} on this PR. No more reviews until you resume. Adds a `mira-paused` label. |\n"
+        f"| `@{bot_name} resume` | Resume {SHORT_NAME} on a paused PR and re-review the latest diff. |\n"
         f"| `@{bot_name} help` | Show this message. Aliases: `?`, `commands`. |\n"
-        f"| `@{bot_name} <anything else>` | Ask a free-form question about the PR. Mira will reply inline using the PR diff as context. |\n\n"
-        f"On an inline review comment Mira posted, reply with `@{bot_name} reject` "
+        f"| `@{bot_name} <anything else>` | Ask a free-form question about the PR. {SHORT_NAME} will reply inline using the PR diff as context. |\n\n"
+        f"On an inline review comment {SHORT_NAME} posted, reply with `@{bot_name} reject` "
         f"(aliases: `dismiss`, `resolve`, `ignore`) to mark the thread resolved and "
-        f"teach Mira not to make similar suggestions in the future.\n\n"
+        f"teach {SHORT_NAME} not to make similar suggestions in the future.\n\n"
         f"To skip a PR entirely, include `@{bot_name} ignore` in the PR body.\n\n"
-        f"Full docs: https://docs.miracode.ai/commands"
+        f"Docs: {DOCS_URL}"
     )
 
 
@@ -385,7 +386,7 @@ async def run_thread_reply(
     comment_path: str = "",
     comment_line: int = 0,
     actor: str = "",
-    bot_name: str = "miracodeai",
+    bot_name: str = DEFAULT_MENTION,
     platform: str = "github",
     user_id: int | str | None = None,
 ) -> None:

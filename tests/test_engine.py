@@ -888,7 +888,7 @@ class TestReviewEngine:
         bodies = [c[0][1] for c in mock_provider.post_comment.call_args_list]
         bodies.extend(c[0][2] for c in mock_provider.update_comment.call_args_list)
         combined = "\n".join(bodies)
-        assert "## Mira PR Walkthrough" in combined
+        assert "## Mira fork PR Walkthrough" in combined
         assert "PR walkthrough summary." in combined
 
     @pytest.mark.asyncio

@@ -9,7 +9,7 @@ description = "AI-powered PR reviewer with low-noise filtering"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
-authors = [{ name = "Mira Contributors", email = "support@miracode.ai" }]
+authors = [{ name = "Mira Contributors" }]
 keywords = ["ai", "code-review", "pull-request", "llm"]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -61,10 +61,11 @@ bedrock = [
 mira = "mira.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/miracodeai/mira"
-Repository = "https://github.com/miracodeai/mira"
-Issues = "https://github.com/miracodeai/mira/issues"
-Changelog = "https://github.com/miracodeai/mira/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/StevenTran0410/mira-forked-for-claude-code"
+Repository = "https://github.com/StevenTran0410/mira-forked-for-claude-code"
+Issues = "https://github.com/StevenTran0410/mira-forked-for-claude-code/issues"
+Changelog = "https://github.com/StevenTran0410/mira-forked-for-claude-code/blob/main/CHANGELOG.md"
+Upstream = "https://github.com/miracodeai/mira"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mira"]

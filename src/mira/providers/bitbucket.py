@@ -24,6 +24,7 @@ from urllib.parse import quote
 
 import httpx
 
+from mira.branding import DEFAULT_MENTION, SHORT_NAME
 from mira.exceptions import ProviderError
 from mira.models import (
     BotThreadRecord,
@@ -500,7 +501,7 @@ class BitbucketProvider(BaseProvider):
             return 0
 
     async def post_review(
-        self, pr_info: PRInfo, result: ReviewResult, bot_name: str = "miracodeai"
+        self, pr_info: PRInfo, result: ReviewResult, bot_name: str = DEFAULT_MENTION
     ) -> list[int]:
         """Post each finding as an inline comment, then the summary as a PR comment.
 
@@ -558,7 +559,7 @@ class BitbucketProvider(BaseProvider):
 
         summary = ""
         if result.summary:
-            summary = f"**Mira Review Summary**\n\n{result.summary}"
+            summary = f"**{SHORT_NAME} Review Summary**\n\n{result.summary}"
         if result.key_issues:
             summary += format_key_issues(result.key_issues)
         if summary:
@@ -767,7 +768,7 @@ class BitbucketProvider(BaseProvider):
         summary: str = "",
         details_url: str = "",
     ) -> int | None:
-        """Mark the PR head commit's ``Mira review`` build status as in progress."""
+        """Mark the PR head commit's review build status as in progress."""
         if not pr_info.head_sha or not pr_info.url:
             return None
         await self._post_build_status(pr_info, "INPROGRESS", summary or title)

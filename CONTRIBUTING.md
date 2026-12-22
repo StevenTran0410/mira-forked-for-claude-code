@@ -1,6 +1,6 @@
-# Contributing to Mira
+# Contributing to Mira forked for Claude Code
 
-Thanks for your interest in contributing to Mira. This guide covers setup, the
+Thanks for your interest in contributing. This guide covers setup, the
 contribution flow, and the few quality gates we expect before a PR lands.
 
 By contributing, you agree your contributions are licensed under the
@@ -9,12 +9,12 @@ By contributing, you agree your contributions are licensed under the
 
 ## Development setup
 
-Mira uses [uv](https://github.com/astral-sh/uv) for Python dependency
+This project uses [uv](https://github.com/astral-sh/uv) for Python dependency
 management. The lockfile is committed.
 
 ```bash
-git clone https://github.com/miracodeai/mira.git
-cd mira
+git clone https://github.com/StevenTran0410/mira-forked-for-claude-code.git
+cd mira-forked-for-claude-code
 
 # Install deps (uv reads pyproject.toml + uv.lock)
 uv sync --extra dev --extra serve
@@ -46,7 +46,7 @@ ngrok / cloudflared / smee tunnel terminating at port 8100.
 
 ## Quality gates
 
-All four must be green before a PR can merge:
+Run these before opening a pull request (CI treats the type check as advisory):
 
 ```bash
 # Lint + format
@@ -76,11 +76,11 @@ CI runs the same matrix on Python 3.11 and 3.12.
 ## Reporting bugs
 
 Use the bug-report template at
-<https://github.com/miracodeai/mira/issues/new/choose>. Include:
+<https://github.com/StevenTran0410/mira-forked-for-claude-code/issues/new/choose>. Include:
 
 - Steps to reproduce (a minimal repro is best)
 - Expected vs. actual behavior
-- Mira version (or commit SHA) and the LLM provider/model you're running
+- Version (or commit SHA) and the LLM provider/model you're running
 
 **Security vulnerabilities should not be filed publicly.** See
 [SECURITY.md](SECURITY.md) for the private disclosure process.
@@ -93,8 +93,8 @@ to accomplish than when we get a fully-specified design with no context.
 
 ## Code style
 
-- Follow existing patterns in the file you're editing — Mira values
-  consistency over personal preference.
+- Follow existing patterns in the file you're editing — consistency
+  wins over personal preference.
 - Use type annotations on public functions.
 - Default to writing no comments. Add them only when the *why* would
   surprise a future reader (subtle invariants, workarounds for specific

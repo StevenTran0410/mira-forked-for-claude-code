@@ -16,7 +16,7 @@ body:
     id: proposal
     attributes:
       label: Proposed solution
-      description: How should Mira handle this? UI, prompt change, new endpoint, etc.
+      description: How should this be handled? UI, prompt change, new endpoint, etc.
 
   - type: textarea
     id: alternatives

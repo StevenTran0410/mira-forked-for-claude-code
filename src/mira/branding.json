@@ -1,0 +1,10 @@
+{
+  "product_name": "Mira forked for Claude Code",
+  "short_name": "Mira fork",
+  "repo_url": "https://github.com/StevenTran0410/mira-forked-for-claude-code",
+  "issues_url": "https://github.com/StevenTran0410/mira-forked-for-claude-code/issues",
+  "docs_url": "https://github.com/StevenTran0410/mira-forked-for-claude-code#readme",
+  "upstream_name": "Mira",
+  "upstream_url": "https://github.com/miracodeai/mira",
+  "default_mention": "mira-fork"
+}

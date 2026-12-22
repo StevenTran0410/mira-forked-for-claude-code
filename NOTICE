@@ -1,0 +1,41 @@
+Mira forked for Claude Code
+https://github.com/StevenTran0410/mira-forked-for-claude-code
+
+This product is a modified version of Mira, Copyright the Mira Contributors,
+Apache License 2.0.
+
+Upstream:    https://github.com/miracodeai/mira
+Base commit: 96f89e319131a8cecf015c9fd55340ea79b3208e (version 0.11.1)
+
+This is an independent fork. It is not affiliated with, or endorsed by, the
+Mira authors or Anthropic. "Claude" and "Claude Code" are trademarks of
+Anthropic.
+
+Changes from the base commit
+----------------------------
+- Claude Code provider and review engine with a second check pass.
+- Review jobs with visible failures.
+- Pause and resume on usage limits.
+- Merge-conflict handling.
+- Fixes for the large-repository dashboard page and for partial indexes.
+- GitHub polling for hosts without a public webhook address.
+- Additional dashboard pages and a Compose setup.
+- Renamed product, new mark, vendor screenshots, benchmark graphics, release
+  workflows and deploy templates removed.
+
+Modified upstream files carry a notice line at the top. These files cannot hold
+a comment and are listed here instead:
+
+- src/mira/llm/models.json
+- src/mira/llm/providers.json
+- ui/mira/tsconfig.app.json
+- ui/mira/tsconfig.node.json
+
+Contributions from upstream pull requests
+-----------------------------------------
+The following pull requests to the upstream project are included with their
+authorship preserved in the git history:
+
+- #280 by jameswatsoncraft
+- #509 by devbox-netlife-pl
+- #515 by Vikas Agarwal

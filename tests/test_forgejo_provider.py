@@ -207,7 +207,7 @@ class TestCheckRuns:
         assert captured["url"].endswith("/repos/o/r/statuses/deadbeef")
         assert captured["json"] == {
             "state": "pending",
-            "context": "Mira",
+            "context": "Mira fork",
             "description": "Mira is analyzing your code changes…",
             "target_url": "https://codeberg.example.org/o/r/pulls/1",
         }
@@ -233,7 +233,7 @@ class TestCheckRuns:
             )
         assert captured["url"].endswith("/repos/o/r/statuses/deadbeef")
         assert captured["json"]["state"] == "success"
-        assert captured["json"]["context"] == "Mira"
+        assert captured["json"]["context"] == "Mira fork"
 
     @pytest.mark.asyncio
     async def test_finish_failure_and_neutral_states(self):
@@ -250,7 +250,7 @@ class TestCheckRuns:
             await provider.finish_check_run(pr_info, 0, "neutral", summary="Warnings")
         # Forgejo statuses have no neutral state: neutral renders as success.
         assert [j["state"] for j in seen] == ["failure", "success"]
-        assert all(j["context"] == "Mira" for j in seen)
+        assert all(j["context"] == "Mira fork" for j in seen)
         assert seen[0]["description"] == "It failed"
 
     @pytest.mark.asyncio

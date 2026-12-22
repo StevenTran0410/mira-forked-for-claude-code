@@ -19,6 +19,8 @@ import os
 from functools import lru_cache
 from pathlib import Path
 
+from mira.branding import PRODUCT_NAME, REPO_URL
+
 logger = logging.getLogger(__name__)
 
 _BUNDLED_PATH = Path(__file__).parent / "providers.json"
@@ -53,7 +55,8 @@ DEFAULT_PROFILE: dict = {
 
 def _read(path: Path) -> dict[str, dict]:
     """Parse a providers.json file, dropping the leading ``_*`` doc keys."""
-    raw = json.loads(path.read_text())
+    text = path.read_text().replace("{repo_url}", REPO_URL)
+    raw = json.loads(text.replace("{product_name}", PRODUCT_NAME))
     return {k: v for k, v in raw.items() if not k.startswith("_")}
 
 
