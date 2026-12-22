@@ -102,7 +102,7 @@ Mira forked for Claude Code is a self-hostable, open-source AI code reviewer. Th
 
 - SQLite backend (default, zero-config)
 - PostgreSQL backend for horizontal scale
-- Single-image Docker deployment
+- Docker Compose deployment: server, Claude Code runner and Postgres
 - Self-hostable on any platform that runs Docker — no phone-home, no required telemetry
 
 ## Admin and setup
