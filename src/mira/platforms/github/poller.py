@@ -267,6 +267,7 @@ class Poller:
         interval = float(config.interval_seconds)
         if not config.enabled:
             try:
+                _get_app_db().prune_events(time.time() - CLAIM_TTL)
                 await self._redeliver()  # webhook events a restart cut off
             except Exception as exc:
                 logger.warning("Could not redeliver events: %s", redact(str(exc)))

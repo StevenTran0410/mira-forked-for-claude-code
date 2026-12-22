@@ -844,3 +844,11 @@ async def test_a_second_cancel_does_not_abandon_the_reviews_still_cleaning_up(mo
         await poller_module.cancel_and_wait([loop])
 
     assert cleaned == [True]
+
+
+async def test_old_events_are_pruned_while_polling_is_off(db, poller, monkeypatch):
+    monkeypatch.delenv("MIRA_POLLING", raising=False)
+    db.claim_event("old", "pull_request", "{}")
+    db._write("UPDATE handled_events SET at = 0, state = 'done'")
+    await poller.step()
+    assert db.claim_event("old")
