@@ -74,6 +74,12 @@ class SimGitHub(FakeGitHub):
         self.writes: list[dict[str, Any]] = []
         self.rejected: list[tuple[str, str]] = []
 
+    def serve(self, port: int = 18000) -> str:
+        url = super().serve(port)
+        # A server killed on purpose drops its connections; that is no news.
+        self._server.handle_error = lambda *args: None  # type: ignore[union-attr, method-assign]
+        return url
+
     # The base class moves time by hand; this run is in real time.
     @property
     def now(self) -> float:
