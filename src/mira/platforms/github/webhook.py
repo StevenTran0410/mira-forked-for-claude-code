@@ -94,11 +94,12 @@ def _claim(event: str, payload: dict[str, Any]) -> bool:
         return True
 
 
-def _release(event: str, payload: dict[str, Any]) -> None:
-    """Let a redelivery run again after a handler failed."""
+def _release(event: str, payload: dict[str, Any], *, forget: bool = False) -> None:
+    """Let a redelivery run again; `forget` also drops the stored event."""
     try:
         if key := event_key(event, payload):
-            _get_app_db().release_event(key)
+            db = _get_app_db()
+            db.release_events(key) if forget else db.release_event(key)
     except Exception:
         logger.warning("Could not release a %s claim", event, exc_info=True)
 
@@ -741,12 +742,9 @@ async def dispatch_github_event(
                 logger.info("push to %s skipped — author %s filtered", ref, sender)
                 on_skip(reason)
                 return "ignored"
-            # Only the latest head stays claimed: a forced return to an earlier one is new.
-            if key := event_key(event, payload):
-                try:
-                    _get_app_db().release_events(key.rsplit(":", 1)[0] + ":", keep=key)
-                except Exception:
-                    logger.warning("Could not release older push claims", exc_info=True)
+            # The head just left may come back by a forced push, and that is new work.
+            if before := payload.get("before"):
+                _release(event, {**payload, "after": before}, forget=True)
             if not _claim(event, payload):
                 return "duplicate"
             background_tasks.add_task(

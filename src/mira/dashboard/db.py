@@ -2415,12 +2415,9 @@ class AppDatabase:
         """The handler failed: the event may be claimed again."""
         self._write("UPDATE handled_events SET state = 'failed' WHERE key = ?", (key,))
 
-    def release_events(self, prefix: str, keep: str = "") -> None:
+    def release_events(self, prefix: str) -> None:
         # substr, not LIKE: repo names contain "_", and collations differ for ranges.
-        self._write(
-            "DELETE FROM handled_events WHERE substr(key, 1, ?) = ? AND key != ?",
-            (len(prefix), prefix, keep),
-        )
+        self._write("DELETE FROM handled_events WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
 
     def unfinished_events(self, before: float) -> list[tuple[str, float, str, str]]:
         """Failed or cut-off events not offered again yet, as (key, at, event, payload)."""
