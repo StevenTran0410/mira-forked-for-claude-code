@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import logging
 from contextlib import closing
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import httpx
 
 from mira.config import load_config
+from mira.exceptions import UsageLimitError
 from mira.index.indexer import IndexingRecoveryPending, index_diff, index_repo
 from mira.index.store import IndexingSuperseded, IndexStore
 from mira.llm import create_llm
@@ -33,7 +35,8 @@ def reconcile_repo_index_statuses() -> None:
     """Recover stalled publication using the store's durable run marker."""
     app_db = _get_app_db()
     for repo in app_db.list_repos():
-        if repo.status != "indexing":
+        # "ready" too: an interrupted push index never leaves that status.
+        if repo.status not in ("indexing", "ready"):
             continue
         try:
             with (
@@ -42,10 +45,12 @@ def reconcile_repo_index_statuses() -> None:
                         repo.owner, repo.repo, platform=repo.platform, allow_fallback=False
                     )
                 ) as store,
-                store.index_restart_status() as pending,
+                store.index_restart_status(assume_pending=repo.status == "indexing") as pending,
             ):
                 current = app_db.get_repo(repo.owner, repo.repo, platform=repo.platform)
-                if current is None or current.status != "indexing":
+                if current is None or current.status != repo.status:
+                    continue
+                if repo.status == "ready" and not pending:
                     continue
                 status = "incomplete" if pending else "ready"
                 error = "Indexing was interrupted. Update the index to resume." if pending else ""
@@ -75,6 +80,14 @@ def publish_incomplete_index(
     )
 
 
+def incomplete_reason(exc: Exception) -> str:
+    """The reason stored with an ``incomplete`` status."""
+    if isinstance(exc, UsageLimitError):
+        until = datetime.fromtimestamp(exc.resets_at, UTC).strftime("%Y-%m-%d %H:%M UTC")
+        return f"Indexing is paused until the usage limit resets at {until}. Update the index to resume."
+    return str(exc)
+
+
 async def run_incremental_index(
     owner: str,
     repo: str,
@@ -95,6 +108,12 @@ async def run_incremental_index(
 
     llm = create_llm(llm_config_for("indexing", config.llm))
     store = IndexStore.open(owner, repo, platform=platform, allow_fallback=False)
+
+    run = None
+
+    def publish(reason: str) -> None:
+        with store.index_write(run):
+            publish_incomplete_index(app_db, store, owner, repo, platform, reason)
 
     try:
         run = store.claim_index_run()
@@ -128,6 +147,7 @@ async def run_incremental_index(
                 platform=platform,
                 changes_only=True,
             )
+            publish("The repository tree was unavailable. Update the index to resume.")
             return
 
         if full_reindex:
@@ -193,15 +213,18 @@ async def run_incremental_index(
         logger.info("Incremental index for %s/%s: %d files", owner, repo, count)
     except IndexingSuperseded:
         logger.info("Indexing superseded for %s/%s", owner, repo)
-    except IndexingRecoveryPending as exc:
-        # The established incremental path keeps the last published status
-        # while recovery is pending. A full scan must not publish a partial index as ready.
-        if full_reindex:
+    except (IndexingRecoveryPending, UsageLimitError) as exc:
+        try:
+            publish(incomplete_reason(exc))
+        except IndexingSuperseded:
+            return
+        logger.warning("Index recovery still pending for %s/%s: %s", owner, repo, exc)
+    except Exception as exc:
+        if run is not None:
             try:
-                with store.index_write(run):
-                    publish_incomplete_index(app_db, store, owner, repo, platform, str(exc))
+                publish(str(exc))
             except IndexingSuperseded:
                 return
-        logger.warning("Index recovery still pending for %s/%s: %s", owner, repo, exc)
+        raise
     finally:
         store.close()

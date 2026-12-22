@@ -566,10 +566,11 @@ async def _run_initial_indexing(default_mode: str) -> None:
 
     from mira.config import load_config
     from mira.dashboard.models_config import llm_config_for
+    from mira.exceptions import UsageLimitError
     from mira.index.indexer import IndexingRecoveryPending, index_repo
     from mira.llm import create_llm
     from mira.platforms.fetch import EmptyRepoError, make_fetcher
-    from mira.platforms.index_handlers import publish_incomplete_index
+    from mira.platforms.index_handlers import incomplete_reason, publish_incomplete_index
 
     try:
         config = load_config()
@@ -633,9 +634,14 @@ async def _run_initial_indexing(default_mode: str) -> None:
         except Exception as exc:
             try:
                 with store.index_write(run) if store is not None and run else nullcontext():
-                    if isinstance(exc, IndexingRecoveryPending) and store is not None:
+                    if (
+                        isinstance(exc, (IndexingRecoveryPending, UsageLimitError))
+                        and store is not None
+                    ):
                         status = "incomplete"
-                        publish_incomplete_index(_app_db, store, owner, repo, platform, str(exc))
+                        publish_incomplete_index(
+                            _app_db, store, owner, repo, platform, incomplete_reason(exc)
+                        )
                     else:
                         status = "empty" if isinstance(exc, EmptyRepoError) else "failed"
                         _app_db.set_repo_status(

@@ -487,9 +487,10 @@ async def trigger_index(owner: str, repo: str, request: Request, full: bool = Fa
     # Run indexing in background
 
     from mira.config import load_config
+    from mira.exceptions import UsageLimitError
     from mira.index.indexer import IndexingCancelled, IndexingRecoveryPending, index_repo
     from mira.llm import create_llm
-    from mira.platforms.index_handlers import publish_incomplete_index
+    from mira.platforms.index_handlers import incomplete_reason, publish_incomplete_index
 
     async def _do_index() -> None:
         store = None
@@ -550,11 +551,13 @@ async def trigger_index(owner: str, repo: str, request: Request, full: bool = Fa
                         logger.info(
                             "Indexing cancelled for %s after %d files", full_name, exc.files_indexed
                         )
-                    elif isinstance(exc, IndexingRecoveryPending) and store is not None:
-                        publish_incomplete_index(
-                            _api._app_db, store, owner, repo, platform, str(exc)
-                        )
-                        tracker.fail(full_name, str(exc), expected=job)
+                    elif (
+                        isinstance(exc, (IndexingRecoveryPending, UsageLimitError))
+                        and store is not None
+                    ):
+                        reason = incomplete_reason(exc)
+                        publish_incomplete_index(_api._app_db, store, owner, repo, platform, reason)
+                        tracker.fail(full_name, reason, expected=job)
                     elif isinstance(exc, EmptyRepoError):
                         _api._app_db.set_repo_status(
                             owner, repo, "empty", error=str(exc), platform=platform

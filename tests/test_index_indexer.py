@@ -400,6 +400,7 @@ class TestIndexRepo:
                             "symbol_references": [],
                         },
                     ],
+                    "directories": [{"path": "src", "summary": "Sources."}],
                 }
             )
         )
@@ -566,6 +567,7 @@ class TestIndexDiff:
                             "symbol_references": [],
                         },
                     ],
+                    "summary": "Sources.",
                 }
             )
         )
