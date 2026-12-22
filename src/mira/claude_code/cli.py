@@ -74,6 +74,24 @@ def resolve_checkout(checkout_dir: str, checkout_id: str) -> Path:
     return path
 
 
+def _read_deny(path: str) -> str:
+    """A Read rule (it covers Grep and Glob too) for everything below ``path``."""
+    posix = Path(path).as_posix()
+    if posix[1:2] == ":":  # the CLI matches a Windows drive as /c/...
+        posix = f"/{posix[0].lower()}{posix[2:]}"
+    # A leading // anchors at the file system root; the rest is gitignore syntax.
+    escaped = re.sub(r"([*?\[\]])", r"\\\1", posix.rstrip("/"))
+    return f"Read(/{escaped}/**)"
+
+
+def _json_arg(value: Any) -> str:
+    text = json.dumps(value, separators=(",", ":"))
+    # Valid JSON escapes, so a Windows .cmd shim sees no shell metacharacters.
+    for char in "&|<>^%":
+        text = text.replace(char, f"\\u{ord(char):04x}")
+    return text
+
+
 def schema_problem(value: Any, schema: dict[str, Any], path: str = "$") -> str:
     """First mismatch against type, required, enum, items and properties, else ""."""
     checks = {
@@ -264,19 +282,22 @@ class LocalRunner:
             raise claude_error("claude_command_not_found", command=self.command)
         return os.path.abspath(found)
 
-    def _env(self, home: str, temp: str) -> dict[str, str]:
-        """Allowlist only: no service credential or OAuth token reaches the CLI."""
-        env = {k: v for k, v in os.environ.items() if k in _ENV_KEYS or k.startswith("LC_")}
+    def _config_dir(self) -> str:
         config_dir = (
             self.config_dir or os.environ.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude")
         )
+        return os.path.abspath(os.path.expanduser(config_dir))
+
+    def _env(self, home: str, temp: str) -> dict[str, str]:
+        """Allowlist only: no service credential or OAuth token reaches the CLI."""
+        env = {k: v for k, v in os.environ.items() if k in _ENV_KEYS or k.startswith("LC_")}
         env.update(
             HOME=home,
             USERPROFILE=home,
             TMPDIR=temp,
             TMP=temp,
             TEMP=temp,
-            CLAUDE_CONFIG_DIR=os.path.abspath(os.path.expanduser(config_dir)),
+            CLAUDE_CONFIG_DIR=self._config_dir(),
             DISABLE_AUTOUPDATER="1",
             CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
             CLAUDE_CODE_DISABLE_CLAUDE_MDS="1",
@@ -291,6 +312,8 @@ class LocalRunner:
         return self.auth_mode == "api_key" and not os.environ.get("ANTHROPIC_API_KEY")
 
     def _argv(self, request: ClaudeRequest, system_file: str) -> list[str]:
+        # The CLI's login and the parent process environment stay out of reach of its tools.
+        deny = [_read_deny(self._config_dir()), "Read(//proc/**)"]
         argv = [
             self._executable(),
             "-p",
@@ -315,12 +338,9 @@ class LocalRunner:
         ]
         if request.effort in _EFFORTS:
             argv += ["--effort", request.effort]
+        argv += ["--settings", _json_arg({"permissions": {"deny": deny}})]
         if request.json_schema is not None:
-            schema = json.dumps(request.json_schema, separators=(",", ":"))
-            # Valid JSON escapes, so a Windows .cmd shim sees no shell metacharacters.
-            for char in "&|<>^%":
-                schema = schema.replace(char, f"\\u{ord(char):04x}")
-            argv += ["--json-schema", schema]
+            argv += ["--json-schema", _json_arg(request.json_schema)]
         argv += ["--tools", "Read,Grep,Glob" if request.checkout is not None else ""]
         return argv
 
@@ -351,6 +371,10 @@ class LocalRunner:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            # wait() needs every pipe at EOF, and a full pipe nobody reads stays paused.
+            for stream in (proc.stdout, proc.stderr):
+                while await stream.read(65536):
+                    pass
             await proc.wait()
 
     async def run(self, request: ClaudeRequest) -> ClaudeResult:

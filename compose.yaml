@@ -1,0 +1,90 @@
+# Self-hosted setup: see docs/SETUP.md. Settings come from .env (see .env.example).
+
+services:
+  server:
+    build: .
+    restart: unless-stopped
+    ports:
+      # Loopback only: the dashboard is never meant to be public.
+      - "127.0.0.1:${MIRA_PORT:-8080}:8000"
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://mira:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/mira
+      MIRA_GITHUB_APP_ID: ${MIRA_GITHUB_APP_ID:?set MIRA_GITHUB_APP_ID in .env}
+      MIRA_GITHUB_PRIVATE_KEY: "@/run/secrets/github_app_key"
+      MIRA_POLLING: ${MIRA_POLLING:-1}
+      MIRA_CONFIG: /app/mira.yaml
+      MIRA_CLAUDE_RUNNER_URL: http://runner:8100
+      MIRA_CLAUDE_AUTH: &claude-auth ${MIRA_CLAUDE_AUTH:-subscription}
+      MIRA_RUNNER_SECRET: &runner-secret ${MIRA_RUNNER_SECRET:?set MIRA_RUNNER_SECRET in .env}
+    secrets:
+      - github_app_key
+    volumes:
+      - data:/data
+      - checkouts:/checkouts
+      - ${MIRA_CONFIG_FILE:-./deploy/mira.yaml}:/app/mira.yaml:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      runner:
+        condition: service_started
+    networks: [runner, db]
+
+  runner:
+    build:
+      context: .
+      dockerfile: Dockerfile.runner
+    restart: unless-stopped
+    # An explicit list: no GitHub key, database URL or webhook secret reaches this container.
+    environment:
+      MIRA_RUNNER_SECRET: *runner-secret
+      MIRA_CLAUDE_AUTH: *claude-auth
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      MIRA_CLAUDE_CONCURRENCY: ${MIRA_CLAUDE_CONCURRENCY:-2}
+    volumes:
+      - checkouts:/checkouts:ro
+      - claude-config:/claude-config
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+    mem_limit: ${MIRA_RUNNER_MEMORY:-4g}
+    init: true
+    networks: [runner]
+
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mira
+      POSTGRES_DB: mira
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "mira", "-d", "mira"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [db]
+
+secrets:
+  github_app_key:
+    file: ${MIRA_GITHUB_PRIVATE_KEY_FILE:?set MIRA_GITHUB_PRIVATE_KEY_FILE in .env}
+
+volumes:
+  data:
+  checkouts:
+  claude-config:
+  pgdata:
+
+networks:
+  # Server and runner; the runner needs the internet to reach the Claude API.
+  runner:
+  # Server and database only.
+  db:
+    internal: true

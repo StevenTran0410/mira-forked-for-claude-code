@@ -1,0 +1,8 @@
+# Deployment config of the compose setup: everything runs on Claude Code.
+# To use another provider, copy this file, edit it and set MIRA_CONFIG_FILE in .env.
+llm:
+  provider: claude-cli
+  model: sonnet
+
+review:
+  engine: claude_code

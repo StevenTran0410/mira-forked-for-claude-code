@@ -1,0 +1,32 @@
+# The Claude runner: the official Claude Code CLI behind `mira claude-runner`.
+# Build it yourself; an image that contains the CLI is not for redistribution.
+
+FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS claude
+ARG CLAUDE_CODE_VERSION=2.1.354
+RUN npm install --global --no-audit --no-fund "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+WORKDIR /app
+COPY pyproject.toml README.md LICENSE NOTICE /app/
+COPY src /app/src
+RUN pip install --no-cache-dir /app "fastapi>=0.110" "uvicorn>=0.28" && rm -rf /app/*
+
+COPY --from=claude /usr/local/bin/node /usr/local/bin/node
+COPY --from=claude /usr/local/lib/node_modules/@anthropic-ai /usr/local/lib/node_modules/@anthropic-ai
+RUN ln -s ../lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/bin/claude
+
+RUN useradd --uid 10001 --user-group --no-create-home --home-dir /tmp app \
+    && install -d -o app -g app /checkouts \
+    && install -d -o app -g app -m 700 /claude-config
+# HOME is a tmpfs: the root file system is read-only.
+ENV HOME=/tmp \
+    CLAUDE_CONFIG_DIR=/claude-config \
+    MIRA_CHECKOUT_DIR=/checkouts \
+    DISABLE_AUTOUPDATER=1 \
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+USER 10001:10001
+
+EXPOSE 8100
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health', timeout=4)"]
+ENTRYPOINT ["mira", "claude-runner", "--host", "0.0.0.0", "--port", "8100"]

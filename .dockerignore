@@ -1,4 +1,6 @@
-.git/
+.git
+tests/
+secrets/
 .github/
 .claude/
 .vscode/

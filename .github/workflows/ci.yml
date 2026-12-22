@@ -73,9 +73,9 @@ jobs:
         run: npm run build
 
   docker:
-    # Build the unified UI+backend image and smoke-test it boots. Catches
+    # Build both images and smoke-test them. Catches
     # packaging issues (missing extras, broken Dockerfile, bad UI assets).
-    # The image is never pushed.
+    # The images are never pushed.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -96,3 +96,18 @@ jobs:
 
       - name: Smoke test — UI assets bundled
         run: docker run --rm --entrypoint ls mira:ci /app/ui_dist/index.html
+
+      - name: Build the runner image
+        run: docker build -f Dockerfile.runner -t mira-runner:ci .
+
+      - name: Smoke test — Claude Code is installed in the runner
+        run: docker run --rm --network none --entrypoint claude mira-runner:ci --version
+
+      - name: Check the compose file
+        env:
+          POSTGRES_PASSWORD: ci
+          MIRA_RUNNER_SECRET: ci-only-not-a-secret
+          MIRA_GITHUB_APP_ID: "1"
+        run: |
+          cp .env.example .env
+          docker compose config --quiet

@@ -228,6 +228,10 @@ export const REASONS: Record<string, Explanation> = {
     title: "The repository checkout could not be prepared.",
     next: "See the details, then retry.",
   },
+  claude_auth_mode_mismatch: {
+    title: "The Claude runner's auth mode differs from the server's.",
+    next: "Set MIRA_CLAUDE_AUTH to the same value on both, then retry.",
+  },
   claude_engine_unsupported: {
     title: "The Claude Code engine only reviews GitHub pull requests.",
     next: "Set the review engine of this repository to built-in.",

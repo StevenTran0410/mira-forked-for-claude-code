@@ -208,7 +208,7 @@ def seed() -> None:
         f"  review insights: {rev['open']} open PRs ({rev['stale']} stale), "
         f"{rev['merged']} merged for throughput"
     )
-    print("Start the app (scripts/start_local.sh) and open the Review page.")
+    print("Start the app (see CONTRIBUTING.md) and open the Review page.")
 
 
 def seed_review_insights(db) -> dict:  # type: ignore[no-untyped-def]
