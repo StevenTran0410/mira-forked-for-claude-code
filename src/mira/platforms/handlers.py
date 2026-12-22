@@ -408,20 +408,16 @@ async def run_thread_reply(
         user_id=user_id,
     ):
         return
-    try:
-        blocked, full_info = await check_pr(
-            config,
-            provider,
-            platform=platform,
-            owner=pr_info.owner,
-            repo=pr_info.repo,
-            pr_url=pr_info.url,
-            actor=actor,
-            pr_info=pr_info,
-        )
-    except Exception as exc:
-        logger.warning("Could not check who may use Claude: %s", redact(str(exc)))
-        return
+    blocked, full_info = await check_pr(
+        config,
+        provider,
+        platform=platform,
+        owner=pr_info.owner,
+        repo=pr_info.repo,
+        pr_url=pr_info.url,
+        actor=actor,
+        pr_info=pr_info,
+    )
     if blocked:
         logger.info("Thread reply on %s skipped: %s", pr_info.url, blocked.code)
         if platform == "github" and full_info is not None:

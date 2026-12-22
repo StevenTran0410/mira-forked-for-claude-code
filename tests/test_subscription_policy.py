@@ -224,3 +224,14 @@ async def test_api_key_mode_needs_no_lookup(db, monkeypatch):
     await review(provider, engine)
     engine.assert_called_once()
     provider.get_pr_info.assert_not_awaited()
+
+
+async def test_failed_author_lookup_reaches_the_thread_reply_caller(db, monkeypatch, llm):
+    # The caller releases the event claim, so the reply is not silently dropped.
+    use(monkeypatch, config())
+    provider = make_provider()
+    provider.get_pr_info.side_effect = RuntimeError("down")
+    webhook_info = make_info(author="", head_sha="")
+    with pytest.raises(RuntimeError):
+        await handlers.run_thread_reply(provider, webhook_info, "why?", 5, actor="owner")
+    llm.assert_not_called()
