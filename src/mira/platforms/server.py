@@ -172,7 +172,7 @@ def create_app(
         vuln_task.add_done_callback(
             lambda t: (
                 logger.warning("Vuln poller crashed: %s", t.exception())
-                if t.exception() and not t.cancelled()
+                if not t.cancelled() and t.exception()
                 else None
             )
         )

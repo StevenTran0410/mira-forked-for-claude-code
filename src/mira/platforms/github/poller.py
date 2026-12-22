@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
@@ -22,8 +23,15 @@ from mira.claude_code.settings import polling_config
 from mira.config import load_config
 from mira.dashboard.db import redact
 from mira.platforms.github.auth import _GITHUB_API_URL, GitHubAppAuth, _parse_next_link
-from mira.platforms.github.webhook import dispatch_github_event, event_key, handle_installation
+from mira.platforms.github.webhook import (
+    dispatch_github_event,
+    event_key,
+    handle_installation,
+    handle_repo_renamed,
+)
+from mira.platforms.handlers import classify_command
 from mira.platforms.index_handlers import _get_app_db
+from mira.platforms.mentions import mention_names, strip_mentions
 
 logger = logging.getLogger(__name__)
 
@@ -51,9 +59,10 @@ def runtime_status() -> dict[str, Any]:
 
 
 class PollError(Exception):
-    def __init__(self, message: str, status: int = 0) -> None:
+    def __init__(self, message: str, status: int = 0, date: str = "") -> None:
         super().__init__(message)
         self.status = status
+        self.date = date
 
 
 class RateLimited(Exception):
@@ -81,7 +90,8 @@ def _wait_seconds(response: httpx.Response) -> float:
     if retry_after.isdigit():
         return float(retry_after)
     reset = response.headers.get("x-ratelimit-reset", "")
-    if reset.isdigit():
+    # A secondary limit leaves quota over, so the hourly reset says nothing about it.
+    if reset.isdigit() and response.headers.get("x-ratelimit-remaining") == "0":
         return max(float(reset) - _server_time(response), 1.0)
     return 60.0
 
@@ -135,7 +145,6 @@ class Poller:
         self._etags: dict[str, tuple[str, Any, str | None]] = {}
         self._paused_until = 0.0
         self._started = time.time()
-        self._recovered: set[str] = set()
         self._errors: list[str] = []
 
     async def close(self) -> None:
@@ -177,7 +186,10 @@ class Poller:
 
         status = response.status_code
         exhausted = response.headers.get("x-ratelimit-remaining") == "0"
-        if status == 429 or (status == 403 and (exhausted or "retry-after" in response.headers)):
+        limited = status == 403 and (
+            exhausted or "retry-after" in response.headers or "rate limit" in response.text.lower()
+        )
+        if status == 429 or limited:
             self._pause(_wait_seconds(response))
             raise RateLimited
         if exhausted:
@@ -185,7 +197,9 @@ class Poller:
         if status == 304 and known:
             return known[1], known[2], _server_time(response)
         if status != 200:
-            raise PollError(f"GET {path} returned {status}", status)
+            raise PollError(
+                f"GET {path} returned {status}", status, response.headers.get("date", "")
+            )
         body = response.json()
         next_url = _parse_next_link(response.headers.get("link", ""))
         if cache and (etag := response.headers.get("etag")):
@@ -243,6 +257,10 @@ class Poller:
         config = polling_config(load_config())
         interval = float(config.interval_seconds)
         if not config.enabled:
+            try:
+                await self._redeliver()  # webhook events a restart cut off
+            except Exception as exc:
+                logger.warning("Could not redeliver events: %s", redact(str(exc)))
             return min(interval, 60.0)  # so that turning it on takes effect soon
         if self._paused_until <= time.time():
             started = time.time()
@@ -265,9 +283,8 @@ class Poller:
     async def poll_round(self) -> None:
         db = _get_app_db()
         db.prune_events(time.time() - CLAIM_TTL)
-        installations = await self._pages(
-            f"{_GITHUB_API_URL}/app/installations?per_page=100", self._auth._generate_jwt()
-        )
+        await self._redeliver()
+        installations = await self._installations()
         seen: set[str] = set()
         complete = True
         for installation in installations:
@@ -281,12 +298,13 @@ class Poller:
                     token,
                     "repositories",
                 )
+                await self._follow_renames(repos)
                 await self._register(installation_id, repos)
             except RateLimited:
                 raise
             except Exception as exc:
                 complete = False
-                self._failed(f"installation {installation_id}", exc)
+                self._failed(f"installation {installation_id}", exc, installation_id)
                 continue
             for repo in repos:
                 if repo.get("archived") or repo.get("disabled"):
@@ -297,16 +315,48 @@ class Poller:
                 except RateLimited:
                     raise
                 except Exception as exc:
-                    self._failed(repo["full_name"], exc)
+                    self._failed(repo["full_name"], exc, installation_id)
         _status["repos_watched"] = len(seen)
         # Only a complete listing proves that access to a repository is gone.
         if complete:
             for full_name in db.list_poll_repos():
                 if full_name not in seen:
                     db.delete_poll_state(full_name)
-                    self._recovered.discard(full_name)
 
-    def _failed(self, what: str, exc: Exception) -> None:
+    async def _installations(self) -> list[dict[str, Any]]:
+        url = f"{_GITHUB_API_URL}/app/installations?per_page=100"
+        try:
+            return await self._pages(url, self._auth._generate_jwt())
+        except PollError as exc:
+            if exc.status != 401 or not self._auth.learn_clock(exc.date):
+                raise
+        return await self._pages(url, self._auth._generate_jwt())
+
+    async def _follow_renames(self, repos: list[dict[str, Any]]) -> None:
+        """The ``repository.renamed`` webhook does not arrive here; the id stays the same."""
+        db = _get_app_db()
+        for repo in repos:
+            full_name = repo["full_name"]
+            if db.get_poll_state(full_name):
+                continue
+            owner, name = full_name.split("/", 1)
+            for old in db.find_poll_repos("id", str(repo.get("id"))):
+                old_owner, old_name = old.split("/", 1)
+                if old_owner != owner:
+                    continue  # a transfer is a new repository
+                await handle_repo_renamed(
+                    {
+                        "repository": {"owner": {"login": owner}, "name": name},
+                        "changes": {"repository": {"name": {"from": old_name}}},
+                    },
+                    self._auth,
+                    self._bot_name,
+                )
+                db.rename_poll_state(old, full_name)
+
+    def _failed(self, what: str, exc: Exception, installation_id: int) -> None:
+        if getattr(exc, "status", 0) == 401:
+            self._auth.forget_token(installation_id)  # revoked before its hour was up
         message = redact(f"{what}: {exc}")
         logger.warning("Polling failed for %s", message)
         self._errors.append(message)
@@ -354,37 +404,59 @@ class Poller:
         db.delete_poll_state(full_name)
         for pr in pulls:
             db.set_poll_state(full_name, f"pr:{pr['number']}", f"open {pr['head']['sha']}")
+        db.set_poll_state(full_name, "id", str(repo.get("id")))
         db.set_poll_state(full_name, "default", head)
         db.set_poll_state(full_name, "baseline", str(now))
         # Written last: an interrupted baseline is done again.
         db.set_poll_state(full_name, "cursor", str(now))
-        self._recovered.add(full_name)
 
-    async def _crashed_reviews(
-        self, base: str, token: str, full_name: str, state: dict[str, str]
-    ) -> list[tuple[str, dict[str, Any], str]]:
-        """Claims from before this start that never got as far as a job row."""
+    async def _redeliver(self) -> None:
+        """Offer events whose handler failed or was cut off, once more."""
         db = _get_app_db()
-        owner, name = full_name.split("/", 1)
-        found = []
-        for key, at in db.claimed_events(f"pr:{full_name}:", self._started):
-            _, number_text, sha = key.rsplit(":", 2)
-            number = int(number_text)
-            if state.get(f"recovered:{number}") == sha:  # offered once already
-                continue
-            jobs, _ = db.list_review_jobs(owner=owner, repo=name, pr_number=number, limit=200)
-            if any(
-                j.state in _ACTIVE_STATES or j.head_sha == sha or j.created_at >= at - 1
-                for j in jobs
-            ):
-                continue
-            last = db.get_last_reviewed_sha(owner, name, number)
-            if last == sha:
-                continue
-            pr = await self._pr(base, token, number)
-            if pr and pr["state"] == "open" and pr["head"]["sha"] == sha:
-                found.append(("synchronize" if last else "opened", pr, key))
-        return found
+        for key, at, event, raw in db.unfinished_events(self._started):
+            try:
+                payload = json.loads(raw)
+                if await self._taken_over(event, payload, at):
+                    db.finish_event(key, failed_too=True)
+                    continue
+                db.offer_event(key)
+                await self._dispatch(event, payload)
+            except RateLimited:
+                raise
+            except Exception as exc:
+                logger.warning("Could not redeliver %s: %s", key, redact(str(exc)))
+
+    async def _taken_over(self, event: str, payload: dict[str, Any], at: float) -> bool:
+        """Whether a review job or a newer head already stands for this event."""
+        pr = payload.get("pull_request") or {}
+        review = event == "pull_request" and not pr.get("merged")
+        if event == "issue_comment":
+            names = mention_names(self._bot_name, await self._auth.get_bot_identity())
+            question = strip_mentions(payload["comment"]["body"], names)
+            if classify_command(question, []) not in ("review", "review_rest"):
+                return False
+        elif not review:
+            return False
+
+        db = _get_app_db()
+        repository = payload["repository"]
+        owner, name = repository["owner"]["login"], repository["name"]
+        number = int((pr or payload.get("issue") or {})["number"])
+        sha = (pr.get("head") or {}).get("sha")
+        jobs, _ = db.list_review_jobs(owner=owner, repo=name, pr_number=number, limit=200)
+        # resume_loop finishes anything that got as far as a job row.
+        if any(
+            j.state in _ACTIVE_STATES or (sha and j.head_sha == sha) or j.created_at >= at - 1
+            for j in jobs
+        ):
+            return True
+        if not review:
+            return False
+        if db.get_last_reviewed_sha(owner, name, number) == sha:
+            return True
+        token = await self._auth.get_installation_token(payload["installation"]["id"])
+        current = await self._pr(f"{_GITHUB_API_URL}/repos/{owner}/{name}", token, number)
+        return not current or current["state"] != "open" or current["head"]["sha"] != sha
 
     async def _poll_repo(self, installation_id: int, token: str, repo: dict[str, Any]) -> None:
         db = _get_app_db()
@@ -395,14 +467,13 @@ class Poller:
             await self._baseline(base, token, repo)
             return
 
-        recovered = (
-            []
-            if full_name in self._recovered
-            else await self._crashed_reviews(base, token, full_name, state)
-        )
         floor = float(state["baseline"])
         since = max(float(state["cursor"]) - OVERLAP, floor)
         pulls, now = await self._pulls(base, token, "all", since)
+        # Older claims are gone, so replaying a longer gap could repeat old work.
+        if now - float(state["cursor"]) > CLAIM_TTL:
+            await self._baseline(base, token, repo)
+            return
         envelope = {
             "installation": {"id": installation_id},
             "repository": repo,
@@ -441,10 +512,7 @@ class Poller:
         if head and head != state.get("default"):
             push = await self._push(base, token, branch, state.get("default", ""), head)
 
-        for action, pr, key in recovered:
-            db.release_event(key)
-            db.set_poll_state(full_name, f"recovered:{pr['number']}", pr["head"]["sha"])
-            pr_events.append((action, pr))
+        delivered = True
         for action, pr in pr_events:
             sender = (pr.get("merged_by") if action == "closed" else None) or pr.get("user")
             payload = {**envelope, "action": action, "pull_request": pr, "sender": sender or {}}
@@ -453,12 +521,18 @@ class Poller:
                 db.set_poll_state(
                     full_name, f"pr:{pr['number']}", f"{pr['state']} {pr['head']['sha']}"
                 )
+            else:
+                delivered = False
         for event, payload in events:
-            await self._dispatch(event, {**envelope, **payload})
-        if push and await self._dispatch("push", {**envelope, **push}):
-            db.set_poll_state(full_name, "default", head)
-        db.set_poll_state(full_name, "cursor", str(now))
-        self._recovered.add(full_name)
+            delivered = await self._dispatch(event, {**envelope, **payload}) and delivered
+        if push:
+            if await self._dispatch("push", {**envelope, **push}):
+                db.set_poll_state(full_name, "default", head)
+            else:
+                delivered = False
+        # Claims stop the delivered ones from running twice on the next round.
+        if delivered:
+            db.set_poll_state(full_name, "cursor", str(now))
 
     async def _conversation(
         self, base: str, token: str, pulls: list[dict[str, Any]], since: float

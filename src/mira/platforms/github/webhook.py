@@ -5,13 +5,14 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import logging
 import os
 import re
 import time
 from collections.abc import Callable
 from datetime import datetime
-from functools import partial
+from functools import partial, wraps
 from typing import Any, Protocol
 
 from mira.config import load_config
@@ -86,20 +87,39 @@ def _claim(event: str, payload: dict[str, Any]) -> bool:
     if key is None:
         return True
     try:
-        return bool(_get_app_db().claim_event(key))
+        return bool(_get_app_db().claim_event(key, event, json.dumps(payload)))
     except Exception:
         # A broken claim table must not drop events.
         logger.warning("Could not claim %s", key, exc_info=True)
         return True
 
 
-def _release(event: str, payload: dict[str, Any]) -> None:
-    """Let a redelivery run again after a handler failed."""
+def _release(event: str, payload: dict[str, Any], *, forget: bool = False) -> None:
+    """Let a redelivery run again; `forget` also drops the stored event."""
     try:
         if key := event_key(event, payload):
-            _get_app_db().release_event(key)
+            db = _get_app_db()
+            db.release_events(key) if forget else db.release_event(key)
     except Exception:
         logger.warning("Could not release a %s claim", event, exc_info=True)
+
+
+def _tracked(event: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Mark the claim done; a handler cut off by a restart leaves it open."""
+
+    def decorate(handler: Callable[..., Any]) -> Callable[..., Any]:
+        @wraps(handler)
+        async def run(payload: dict[str, Any], *args: Any, **kwargs: Any) -> None:
+            await handler(payload, *args, **kwargs)
+            try:
+                if key := event_key(event, payload):
+                    _get_app_db().finish_event(key)
+            except Exception:
+                logger.warning("Could not finish a %s claim", event, exc_info=True)
+
+        return run
+
+    return decorate
 
 
 def _job_written(owner: str, repo: str, number: int, since: float) -> bool:
@@ -290,6 +310,7 @@ async def _classify_bare_approval(
     return int(is_bare_approval("approved", body, comments))
 
 
+@_tracked("pull_request_review")
 async def handle_pull_request_review(
     payload: dict[str, Any],
     app_auth: GitHubAppAuth,
@@ -721,6 +742,9 @@ async def dispatch_github_event(
                 logger.info("push to %s skipped — author %s filtered", ref, sender)
                 on_skip(reason)
                 return "ignored"
+            # The head just left may come back by a forced push, and that is new work.
+            if before := payload.get("before"):
+                _release(event, {**payload, "after": before}, forget=True)
             if not _claim(event, payload):
                 return "duplicate"
             background_tasks.add_task(
@@ -755,6 +779,7 @@ async def handle_policy_skip(
         logger.warning("Could not publish the skip check: %s", redact(str(exc)))
 
 
+@_tracked("pull_request")
 async def handle_pull_request(
     payload: dict[str, Any],
     app_auth: GitHubAppAuth,
@@ -807,6 +832,7 @@ async def handle_pull_request(
             )
 
 
+@_tracked("issue_comment")
 async def handle_comment(
     payload: dict[str, Any],
     app_auth: GitHubAppAuth,
@@ -863,6 +889,7 @@ async def handle_comment(
             )
 
 
+@_tracked("pull_request_review_comment")
 async def handle_thread_reject(
     payload: dict[str, Any],
     app_auth: GitHubAppAuth,
@@ -1012,6 +1039,7 @@ async def handle_thread_reject(
         _release("pull_request_review_comment", payload)
 
 
+@_tracked("pull_request")
 async def handle_pr_merged(
     payload: dict[str, Any],
     app_auth: GitHubAppAuth,
@@ -1058,6 +1086,7 @@ async def handle_pr_merged(
         _release("pull_request", payload)
 
 
+@_tracked("issue_comment")
 async def handle_pause_resume(
     payload: dict[str, Any],
     app_auth: GitHubAppAuth,
@@ -1336,6 +1365,7 @@ async def handle_repos_added(
         logger.exception("Error registering repos_added")
 
 
+@_tracked("push")
 async def handle_push_index(
     payload: dict[str, Any],
     app_auth: GitHubAppAuth,

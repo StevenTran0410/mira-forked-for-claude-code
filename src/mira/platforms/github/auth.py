@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import os
 import time
+from email.utils import parsedate_to_datetime
+from typing import Any
 
 import httpx
 import jwt
@@ -25,6 +27,10 @@ _GITHUB_API_URL = os.environ.get(
 ).rstrip("/")
 
 
+def _date_of(response: httpx.Response) -> str:
+    return str(getattr(response, "headers", {}).get("date", ""))
+
+
 def _resolve_private_key(value: str) -> str:
     """Accept either raw PEM text or `@path/to/key.pem` and return PEM text."""
     if value.startswith("@"):
@@ -42,6 +48,35 @@ class GitHubAppAuth:
         self._token_cache: dict[int, tuple[str, float]] = {}
         self._slug_fetched = False
         self._slug: str | None = None
+        self._skew = 0.0
+
+    def learn_clock(self, date_header: str) -> bool:
+        """Follow GitHub's clock; True when that changes what a JWT would say."""
+        try:
+            skew = parsedate_to_datetime(date_header).timestamp() - time.time()
+        except (TypeError, ValueError):
+            return False
+        if abs(skew - self._skew) < 30:
+            return False
+        self._skew = skew
+        return True
+
+    def forget_token(self, installation_id: int) -> None:
+        self._token_cache.pop(installation_id, None)
+
+    async def _as_app(
+        self, client: httpx.AsyncClient, method: str, url: str, **kwargs: Any
+    ) -> httpx.Response:
+        """A request signed as the App, retried once if this PC's clock is off."""
+        for _ in range(2):
+            headers = {
+                "Authorization": f"Bearer {self._generate_jwt()}",
+                "Accept": "application/vnd.github+json",
+            }
+            response = await getattr(client, method)(url, headers=headers, **kwargs)
+            if response.status_code != 401 or not self.learn_clock(_date_of(response)):
+                break
+        return response
 
     async def get_token(self, scope: str | int | None = None) -> str:
         """PlatformAuth interface — GitHub mints a per-installation token."""
@@ -67,7 +102,7 @@ class GitHubAppAuth:
 
     def _generate_jwt(self) -> str:
         """Generate an RS256-signed JWT for GitHub App authentication."""
-        now = int(time.time())
+        now = int(time.time() + self._skew)
         payload = {
             "iat": now - 60,  # issued-at with clock drift buffer
             "exp": now + 600,  # 10 minute expiry
@@ -83,15 +118,9 @@ class GitHubAppAuth:
             if expires_at - time.time() > _TOKEN_MIN_REMAINING:
                 return token
 
-        app_jwt = self._generate_jwt()
         url = f"{_GITHUB_API_URL}/app/installations/{installation_id}/access_tokens"
-        headers = {
-            "Authorization": f"Bearer {app_jwt}",
-            "Accept": "application/vnd.github+json",
-        }
-
         async with httpx.AsyncClient() as client:
-            resp = await client.post(url, headers=headers)
+            resp = await self._as_app(client, "post", url)
             if resp.status_code != 201:
                 raise WebhookError(
                     f"Failed to get installation token (HTTP {resp.status_code}): {resp.text}"
@@ -112,15 +141,10 @@ class GitHubAppAuth:
         the App, so callers should cache the result. Returns ``None`` if
         the call fails so callers can fall back to a configured default.
         """
-        app_jwt = self._generate_jwt()
         url = f"{_GITHUB_API_URL}/app"
-        headers = {
-            "Authorization": f"Bearer {app_jwt}",
-            "Accept": "application/vnd.github+json",
-        }
         try:
             async with httpx.AsyncClient() as client:
-                resp = await client.get(url, headers=headers, timeout=10.0)
+                resp = await self._as_app(client, "get", url, timeout=10.0)
                 if resp.status_code != 200:
                     logger.warning(
                         "Failed to fetch app slug (HTTP %d): %s",
@@ -136,17 +160,12 @@ class GitHubAppAuth:
 
     async def list_installations(self) -> list[dict[str, object]]:
         """List all installations for this GitHub App."""
-        app_jwt = self._generate_jwt()
-        headers = {
-            "Authorization": f"Bearer {app_jwt}",
-            "Accept": "application/vnd.github+json",
-        }
         installations: list[dict[str, object]] = []
         url: str | None = f"{_GITHUB_API_URL}/app/installations?per_page=100"
 
         async with httpx.AsyncClient() as client:
             while url:
-                resp = await client.get(url, headers=headers)
+                resp = await self._as_app(client, "get", url)
                 if resp.status_code != 200:
                     logger.warning(
                         "Failed to list installations (HTTP %d): %s",

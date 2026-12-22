@@ -375,11 +375,12 @@ async def test_crash_recovery_leaves_reviewed_and_recorded_prs_alone(db, github,
     )
     await first.close()
 
-    restarted = make_poller(github)
-    restarted._started = time.time() + 5
-    await run(restarted, github)
-    await restarted.close()
+    poller = restarted(github)
+    await run(poller, github)
+    await poller.close()
     assert actions(calls) == ["opened"]
+    # The job row has it now, so no webhook redelivery may run it again.
+    assert not db.claim_event(f"pr:{REPO}:{number}:{github.head_of(REPO, number)}")
 
 
 async def test_rate_limit_pauses_and_loses_nothing(db, github, calls, poller):
@@ -584,3 +585,214 @@ async def test_local_server_with_app_auth_and_provider(db, calls, monkeypatch):
         assert github.repos[REPO]["issue_comments"][-1]["body"] == "hello"
     finally:
         github.close()
+
+
+def restarted(github, auth=None) -> Poller:
+    poller = make_poller(github, auth)
+    poller._started = time.time() + 5
+    return poller
+
+
+async def test_secondary_limit_without_headers_pauses(db, github, calls, poller):
+    github.fail("/pulls", 403, message="You have exceeded a secondary rate limit.")
+    with pytest.raises(poller_module.RateLimited):
+        await poller.poll_round()
+    assert 30 < poller._paused_until - time.time() <= 60
+
+
+async def test_failed_dispatch_keeps_the_cursor(db, github, calls, poller, monkeypatch):
+    await run(poller, github)
+    number = github.open_pr(REPO)
+    await run(poller, github)
+    cursor = db.get_poll_state(REPO)["cursor"]
+    github.comment(REPO, number, "@mira help")
+    real = poller_module.dispatch_github_event
+    monkeypatch.setattr(
+        poller_module, "dispatch_github_event", AsyncMock(side_effect=RuntimeError("x"))
+    )
+    await run(poller, github)
+    assert db.get_poll_state(REPO)["cursor"] == cursor
+    monkeypatch.setattr(poller_module, "dispatch_github_event", real)
+    await run(poller, github)
+    assert names(calls).count("handle_comment") == 1
+
+
+async def test_refused_token_is_dropped(db, github, calls):
+    auth = FakeAuth()
+    auth.forget_token = MagicMock()
+    poller = make_poller(github, auth)
+    await run(poller, github)
+    github.fail(f"/repos/{REPO}/pulls", 401)
+    await run(poller, github)
+    auth.forget_token.assert_called_with(1)
+    await poller.close()
+
+
+async def test_force_push_back_is_indexed_again(db, github, calls, poller):
+    await run(poller, github)
+    first = github.push(REPO, [("added", "a.py")])
+    await run(poller, github)
+    github.push(REPO, [("added", "b.py")])
+    await run(poller, github)
+    del github.repos[REPO]["history"][-1]  # forced back to the first push
+    await run(poller, github)
+
+    pushed = [p["after"] for name, p in calls if name == "handle_push_index"]
+    assert len(pushed) == 3
+    assert pushed[0] == pushed[2] == first
+
+
+async def test_renamed_repo_keeps_its_state(db, github, calls, poller, monkeypatch):
+    renamed = AsyncMock()
+    monkeypatch.setattr(poller_module, "handle_repo_renamed", renamed, raising=False)
+    await run(poller, github)
+    github.rename_repo(REPO, "acme/gadget")
+    github.open_pr("acme/gadget")
+    await run(poller, github)
+
+    assert actions(calls) == ["opened"]
+    assert db.list_poll_repos() == ["acme/gadget"]
+    assert renamed.await_args.args[0]["changes"]["repository"]["name"]["from"] == "widget"
+
+
+async def test_long_gap_is_a_new_baseline(db, github, calls, poller):
+    number = github.open_pr(REPO)
+    await run(poller, github)
+    github.comment(REPO, number, "@mira help")
+    await run(poller, github, 31 * 86400)
+    assert calls == []
+    github.comment(REPO, number, "@mira help")
+    await run(poller, github)
+    assert names(calls) == ["handle_comment"]
+
+
+async def test_back_on_after_days_reviews_only_the_newest_head(db, github, calls, poller):
+    await run(poller, github)
+    number = github.open_pr(REPO)
+    github.commit_to_pr(REPO, number)
+    latest = github.commit_to_pr(REPO, number)
+    github.comment(REPO, number, "@mira help")
+    await run(poller, github, 3 * 86400)
+    assert actions(calls) == ["opened"]
+    assert calls[0][1]["pull_request"]["head"]["sha"] == latest
+    assert names(calls).count("handle_comment") == 1
+
+
+async def test_cut_off_comment_is_offered_once(db, github, calls):
+    first = make_poller(github)
+    await run(first, github)
+    number = github.open_pr(REPO)
+    await run(first, github)
+    github.comment(REPO, number, "@mira why?")
+    await run(first, github)  # the stub never finishes, like a killed handler
+    await first.close()
+    calls.clear()
+
+    for _ in range(2):
+        poller = restarted(github)
+        await run(poller, github)
+        await run(poller, github)
+        await poller.close()
+    assert names(calls).count("handle_comment") == 1
+
+
+def real_handlers(monkeypatch) -> None:
+    monkeypatch.setattr(webhook, "_count_files_for_repos", AsyncMock())
+    monkeypatch.setattr(webhook, "_schedule_contributor_backfill", MagicMock())
+    monkeypatch.setattr("mira.outbound_webhooks.dispatch_event", AsyncMock())
+
+
+async def test_finished_handler_is_not_offered_again(db, github, monkeypatch):
+    real_handlers(monkeypatch)
+    run_command = AsyncMock()
+    monkeypatch.setattr(webhook, "run_pr_command", run_command)
+    monkeypatch.setattr(webhook, "run_pr_review", AsyncMock())
+    number = github.open_pr(REPO)
+    first = make_poller(github)
+    await run(first, github)
+    github.comment(REPO, number, "@mira why?")
+    await run(first, github)
+    await first.close()
+    poller = restarted(github)
+    await run(poller, github)
+    await poller.close()
+    assert run_command.await_count == 1
+
+
+async def test_failed_handler_is_tried_once_more(db, github, monkeypatch):
+    real_handlers(monkeypatch)
+    create = MagicMock(side_effect=RuntimeError("boom"))
+    monkeypatch.setattr(webhook, "create_provider", create)
+    poller = make_poller(github)
+    await run(poller, github)
+    github.open_pr(REPO)
+    for _ in range(4):
+        await run(poller, github)
+    await poller.close()
+    assert create.call_count == 2
+
+
+@pytest.mark.parametrize("actor, runs", [("alice", 1), (None, 0)])
+async def test_pause_label_only_stops_automatic_reviews(db, monkeypatch, actor, runs):
+    provider = MagicMock()
+    provider.get_pr_info = AsyncMock(
+        return_value=MagicMock(state="open", labels=["mira-paused"], head_sha="abc")
+    )
+    monkeypatch.setitem(review_jobs._provider_factories, "github", lambda o, r: provider)
+    monkeypatch.setattr(review_jobs, "check_pr", AsyncMock(return_value=(None, None)))
+    monkeypatch.setattr(review_jobs.review_tracker, "try_start", lambda *a: False)
+    await review_jobs.run_job(  # busy, so it waits
+        provider,
+        platform="github",
+        owner="acme",
+        repo="widget",
+        number=1,
+        pr_url="u",
+        bot_name="mira",
+        make_engine=MagicMock(),
+        actor=actor,
+    )
+    (job,), _ = db.list_review_jobs(state="paused")
+    run_job = AsyncMock(return_value=None)
+    monkeypatch.setattr(review_jobs, "run_job", run_job)
+    await review_jobs.run_claimed_job(job, "mira")
+    assert run_job.await_count == runs
+
+
+@pytest.mark.parametrize("hours", [5, -5])
+async def test_app_auth_survives_a_wrong_pc_clock(hours, monkeypatch):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    from mira.platforms.github import auth as auth_module
+
+    github = FakeGitHub()
+    github.add_repo(REPO)
+    github.check_jwt = True
+    github.now = time.time() - hours * 3600
+    url = github.serve(18010)
+    monkeypatch.setattr(auth_module, "_GITHUB_API_URL", url)
+    monkeypatch.setattr(poller_module, "_GITHUB_API_URL", url)
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    try:
+        app_auth = auth_module.GitHubAppAuth("1", key.decode())
+        poller = Poller(app_auth, "mira")
+        assert [i["id"] for i in await poller._installations()] == [1]
+        assert await app_auth.get_installation_token(1) == "token-1"
+        assert await app_auth.get_app_slug() == "mira-bot"
+        await poller.close()
+    finally:
+        github.close()
+
+
+async def test_empty_repository_is_indexed_on_its_first_push(db, github, calls, poller):
+    github.add_repo("acme/new", empty=True)
+    await run(poller, github)
+    github.push("acme/new", [("added", "a.py")])
+    await run(poller, github)
+    assert names(calls) == ["handle_push_index"]
+    assert calls[0][1]["mira_full_reindex"] is True
