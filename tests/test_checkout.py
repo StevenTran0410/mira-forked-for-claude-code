@@ -124,6 +124,22 @@ async def test_removed_when_the_review_fails_or_is_cancelled(tmp_path, error):
     assert list((tmp_path / "co").iterdir()) == []
 
 
+async def test_a_checkout_still_in_use_is_removed_once_it_is_free(tmp_path, monkeypatch):
+    # Windows refuses to delete the directory a dying claude process still stands in.
+    remove, busy = co._remove, [True, True]
+
+    def held(path):
+        if path.is_dir() and busy:
+            busy.pop()
+        else:
+            remove(path)
+
+    monkeypatch.setattr(co, "_remove", held)
+    async with open_checkout(tmp_path, tarball(entry("a"))):
+        pass
+    assert list((tmp_path / "co").iterdir()) == []
+
+
 async def test_the_token_is_not_sent_to_the_redirect_target(tmp_path):
     seen: list[httpx.Request] = []
 
