@@ -10,6 +10,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import weakref
 from collections.abc import Iterator
@@ -26,7 +27,7 @@ from mira.claude_code.types import (
     ClaudeUsage,
     RunnerStatus,
 )
-from mira.exceptions import LLMError
+from mira.exceptions import LLMError, UsageLimitError
 
 logger = logging.getLogger(__name__)
 
@@ -134,20 +135,34 @@ def classify_failure(message: str, status: int | None, model: str) -> LLMError |
     low = message.lower()
     if is_usage_limit(message):
         return claude_error("claude_usage_limit", resets_at=reset_time(message), message=message)
-    if re.search(r"credit balance|spend limit|shared budget|individual usage limit", low):
+    if re.search(
+        r"credit balance|spend limit|shared budget|individual usage limit|group's budget"
+        r"|usage credits",
+        low,
+    ):
         return claude_error("claude_credit_exhausted", detail=message)
     if status in (401, 403) or re.search(
         r"not logged in|please run /login|invalid api key|oauth|failed to authenticate"
-        r"|login expired|authentication_error",
+        r"|login expired|authentication_error|does not have access to claude"
+        r"|has disabled (?:api key authentication|claude subscription access)"
+        r"|organization has been disabled",
         low,
     ):
         return claude_error("claude_not_logged_in", detail=message)
-    if status == 404 or re.search(r"issue with the selected model|may not exist", low):
+    if status == 404 or re.search(
+        r"issue with the selected model|may not exist|not a recognized model id"
+        r"|model ['\"][^'\"]+['\"] not found|not available with the claude",
+        low,
+    ):
         return claude_error("claude_model_unavailable", model=model, detail=message)
-    if status == 413 or re.search(r"prompt is too long|input is too long", low):
+    if status == 413 or re.search(
+        r"prompt is too long|input is too long|context limit reached|request too large \(max", low
+    ):
         return claude_error("claude_prompt_too_large", detail=message)
     if (status is not None and (status == 429 or status >= 500)) or re.search(
-        r"overloaded|temporarily limiting|request rejected \(429\)", low
+        r"overloaded|temporarily limiting|request rejected \(429\)|api error: 5\d\d"
+        r"|response above may be incomplete",
+        low,
     ):
         return claude_error("claude_rate_limited", detail=message)
     return None
@@ -171,7 +186,7 @@ def _usage_of(result: dict[str, Any]) -> ClaudeUsage:
 
 def _kill_tree(proc: asyncio.subprocess.Process) -> None:
     """Kill the CLI and everything it spawned."""
-    if os.name == "posix":
+    if sys.platform != "win32":
         try:
             os.killpg(proc.pid, signal.SIGKILL)
             return
@@ -234,6 +249,8 @@ class LocalRunner:
         self.retry_delay = retry_delay
         # An asyncio semaphore belongs to one event loop.
         self._slots: weakref.WeakKeyDictionary[Any, asyncio.Semaphore] = weakref.WeakKeyDictionary()
+        self._limit_hits = 0
+        self._last_limit: tuple[float, str] = (0.0, "")
 
     def _slot(self) -> asyncio.Semaphore:
         loop = asyncio.get_running_loop()
@@ -320,15 +337,14 @@ class LocalRunner:
             start_new_session=os.name == "posix",
         )
         assert proc.stdin and proc.stdout and proc.stderr
-        tasks = [
-            asyncio.ensure_future(_feed(proc.stdin, stdin)),
-            asyncio.ensure_future(_read_capped(proc.stdout, MAX_OUTPUT_BYTES)),
-            asyncio.ensure_future(_read_tail(proc.stderr, _MAX_STDERR_BYTES)),
-            asyncio.ensure_future(proc.wait()),
-        ]
+        feed = asyncio.ensure_future(_feed(proc.stdin, stdin))
+        out = asyncio.ensure_future(_read_capped(proc.stdout, MAX_OUTPUT_BYTES))
+        err = asyncio.ensure_future(_read_tail(proc.stderr, _MAX_STDERR_BYTES))
+        done = asyncio.ensure_future(proc.wait())
+        tasks: tuple[asyncio.Future[Any], ...] = (feed, out, err, done)
         try:
-            _, stdout, stderr, code = await asyncio.wait_for(asyncio.gather(*tasks), timeout)
-            return code, stdout, stderr
+            await asyncio.wait_for(asyncio.gather(*tasks), timeout)
+            return done.result(), out.result(), err.result()
         finally:
             # Also after a normal exit: a straggler in the group must not outlive the run.
             _kill_tree(proc)
@@ -353,7 +369,12 @@ class LocalRunner:
             else None
         )
         spent = ClaudeUsage()
+        hits = self._limit_hits
         async with self._slot():
+            # A limit hit while this run was queued applies to it too.
+            if hits != self._limit_hits:
+                resets_at, message = self._last_limit
+                raise claude_error("claude_usage_limit", resets_at=resets_at, message=message)
             attempt = 1
             while True:
                 try:
@@ -362,6 +383,11 @@ class LocalRunner:
                     return result
                 except LLMError as exc:
                     if attempt >= 2 or exc.code not in RETRY_CODES:
+                        if spent != ClaudeUsage():
+                            exc.usage = spent  # type: ignore[attr-defined]
+                        if isinstance(exc, UsageLimitError):
+                            self._limit_hits += 1
+                            self._last_limit = (exc.resets_at, str(exc))
                         raise
                     logger.warning("Claude run failed (%s), retrying once", exc.code)
                     attempt += 1
@@ -376,7 +402,9 @@ class LocalRunner:
                 os.mkdir(path, 0o700)
             system_file = os.path.join(root, "system.txt")
             Path(system_file).write_text(
-                request.system_prompt or "You are a code review assistant.", encoding="utf-8"
+                request.system_prompt or "You are a code review assistant.",
+                encoding="utf-8",
+                errors="replace",
             )
             argv = self._argv(request, system_file)
             try:
@@ -411,7 +439,9 @@ class LocalRunner:
                     "claude_malformed_output", detail=f"no result object in {len(stdout)} bytes"
                 )
             # Plain-text failures only; stdout may hold model output, so it is not quoted.
-            failure = classify_failure(f"{err_text}\n{text[:2000]}", None, request.model)
+            # Cut-off JSON holds model text too, which may merely quote an error.
+            plain = "" if text.lstrip().startswith(("{", "[")) else text[:2000]
+            failure = classify_failure(f"{err_text}\n{plain}", None, request.model)
             raise failure or claude_error("claude_exit_failed", exit_code=code, detail=err_text)
 
         usage = _usage_of(data)

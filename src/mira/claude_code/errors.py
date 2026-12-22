@@ -2,22 +2,13 @@
 
 from __future__ import annotations
 
-import re
-
 from mira.exceptions import LLMError, NonRetriableLLMError, UsageLimitError
+from mira.redact import redact
 
 # Transient failures worth one more attempt.
 RETRY_CODES = frozenset({"claude_rate_limited", "claude_malformed_output", "claude_schema_failed"})
 
-_SECRETS = re.compile(
-    r"sk-ant-[A-Za-z0-9_\-]+|gh[a-z]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+"
-    r"|(?i:bearer)\s+[A-Za-z0-9._~+/=\-]+"
-)
 _DETAIL_LIMIT = 500
-
-
-def redact(text: str) -> str:
-    return _SECRETS.sub("[redacted]", text)
 
 
 def trim_detail(text: str) -> str:

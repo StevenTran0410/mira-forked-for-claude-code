@@ -24,6 +24,7 @@ _MAX_BODY = 32 * 1024 * 1024
 
 
 def _error(status: int, exc: LLMError) -> JSONResponse:
+    usage = getattr(exc, "usage", None)
     return JSONResponse(
         status_code=status,
         content={
@@ -31,6 +32,7 @@ def _error(status: int, exc: LLMError) -> JSONResponse:
             "params": getattr(exc, "params", {}),
             "safe": exc.safe_message,
             "resets_at": exc.resets_at if isinstance(exc, UsageLimitError) else None,
+            "usage": usage.model_dump() if usage else None,
         },
     )
 

@@ -16,6 +16,7 @@ from mira.core.engine import ReviewEngine
 from mira.core.git_snapshot import GitSnapshot
 from mira.exceptions import MiraError
 from mira.llm import create_llm
+from mira.llm.claude_cli import ClaudeCLIProvider
 from mira.models import ReviewResult, Severity
 
 
@@ -147,7 +148,7 @@ def main() -> None:
 @click.option(
     "--trust-execution-settings",
     is_flag=True,
-    help="Operator-only: allow --config to set Codex command, auth home, sandbox, and timeout",
+    help="Operator-only: allow --config to set Codex and Claude Code execution settings",
 )
 @click.option(
     "--no-walkthrough",
@@ -213,6 +214,10 @@ def review(
     llm = create_llm(llm_config_for("review", config.llm, use_dashboard=use_dashboard))
     indexing_llm = create_llm(llm_config_for("indexing", config.llm, use_dashboard=use_dashboard))
     security_llm = create_llm(llm_config_for("security", config.llm, use_dashboard=use_dashboard))
+    # Otherwise the provider reloads config without the --config file.
+    for provider in (llm, indexing_llm, security_llm):
+        if isinstance(provider, ClaudeCLIProvider):
+            provider.claude = config.claude
 
     git_token = token or github_token
     github_provider = None
