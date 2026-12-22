@@ -255,9 +255,11 @@ async def handle_forgejo_note(
         _RESUME_KEYWORDS,
         PAUSE_LABEL,
         _open_store,
+        classify_command,
         run_pr_command,
         run_thread_reply,
     )
+    from mira.platforms.review_jobs import report_command_failure
 
     action = payload.get("action", "")
     if action != "created":
@@ -289,6 +291,7 @@ async def handle_forgejo_note(
     actor = commenter.get("username", "") or commenter.get("login", "")
     actor_id = commenter.get("id")
 
+    provider = pr_info = None
     try:
         token = await auth.get_token()
         provider = create_provider("forgejo", token)
@@ -404,10 +407,22 @@ async def handle_forgejo_note(
             user_id=actor_id,
             on_skip=on_skip,
         )
-    except Exception:
+    except Exception as exc:
         logger.exception(
             "Error handling Forgejo issue_comment on %s/%s#%d", owner, repo_name, number
         )
+        if pr_info is None:
+            await report_command_failure(
+                provider,
+                platform="forgejo",
+                owner=owner,
+                repo=repo_name,
+                number=number,
+                pr_url=pr_url,
+                bot_name=bot_name,
+                command=classify_command(comment_body, mention_names(bot_name, None)),
+                exc=exc,
+            )
 
 
 async def dispatch_forgejo_event(

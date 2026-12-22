@@ -15,6 +15,7 @@ import os
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -22,12 +23,19 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from mira.exceptions import ProviderError
 from mira.platforms.github.auth import GitHubAppAuth
 from mira.platforms.github.webhook import (
     _verify_signature,
     backfill_missing_indexes,
     dispatch_github_event,
 )
+from mira.platforms.review_jobs import (
+    recover_interrupted,
+    register_provider_factory,
+    resume_loop,
+)
+from mira.providers import create_provider
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +46,38 @@ def _json_status(status: str) -> Response:
     return Response(
         content=f'{{"status": "{status}"}}', status_code=200, media_type="application/json"
     )
+
+
+def _register_provider_factories(
+    app_auth: GitHubAppAuth | None, gitlab_auth: Any, forgejo_auth: Any, bitbucket_auth: Any
+) -> None:
+    """Resumed jobs rebuild providers the same way each webhook module does."""
+    if app_auth is not None:
+
+        def github(owner: str, repo: str) -> Any:
+            from mira.dashboard.api import _app_db
+
+            record = _app_db.get_repo(owner, repo, platform="github")
+            if record is None or not record.installation_id:
+                raise ProviderError(f"No GitHub App installation recorded for {owner}/{repo}")
+            return create_provider(
+                "github", partial(app_auth.get_installation_token, record.installation_id)
+            )
+
+        register_provider_factory("github", github)
+
+    for platform, auth in (
+        ("gitlab", gitlab_auth),
+        ("forgejo", forgejo_auth),
+        ("bitbucket", bitbucket_auth),
+    ):
+        if auth is None:
+            continue
+
+        async def static(owner: str, repo: str, platform: str = platform, auth: Any = auth) -> Any:
+            return create_provider(platform, await auth.get_token())
+
+        register_provider_factory(platform, static)
 
 
 def create_app(
@@ -127,7 +167,13 @@ def create_app(
             )
         )
 
+        recover_interrupted()
+        resume_task = asyncio.create_task(resume_loop(bot_name))
+
         yield
+        resume_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await resume_task
         if backfill_task is not None and not backfill_task.done():
             backfill_task.cancel()
         if forgejo_auth is not None and not fj_task.done():
@@ -136,6 +182,8 @@ def create_app(
             bb_task.cancel()
         if not vuln_task.done():
             vuln_task.cancel()
+
+    _register_provider_factories(app_auth, gitlab_auth, forgejo_auth, bitbucket_auth)
 
     app = FastAPI(title="Mira", lifespan=lifespan)
 

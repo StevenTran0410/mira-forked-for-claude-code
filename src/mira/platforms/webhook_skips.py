@@ -39,6 +39,21 @@ class SkipReason(Enum):
     EVENT = "event", "This event or action does not trigger a review."
 
 
+# Skips a review was wanted for but configuration or a user decision declined.
+_POLICY_SKIPS = {
+    reason.value[0]: reason.name.lower()
+    for reason in (
+        SkipReason.BLOCKED,
+        SkipReason.NOT_ALLOWED,
+        SkipReason.BASE_BRANCH,
+        SkipReason.SYNC,
+        SkipReason.IGNORE,
+        SkipReason.PAUSED,
+        SkipReason.DENIED,
+        SkipReason.NO_REMAINING,
+    )
+}
+
 SkipCallback = Callable[[SkipReason], None]
 
 
@@ -61,6 +76,26 @@ async def _record(
         )
     except Exception:
         logger.warning("Could not save webhook skip decision")
+    code = _POLICY_SKIPS.get(skip.filter_name)
+    if not code or not skip.pr_number:
+        return
+    try:
+        from mira.dashboard.api import _app_db
+
+        owner, _, repo = skip.repository.rpartition("/")
+        await asyncio.to_thread(
+            _app_db.create_review_job,
+            platform=skip.platform,
+            owner=owner,
+            repo=repo,
+            pr_number=skip.pr_number,
+            state="skipped",
+            reason_code=code,
+            reason=skip.reason,
+            finished_at=skip.created_at,
+        )
+    except Exception:
+        logger.warning("Could not save skipped review job")
 
 
 def _coordinates(platform: str, event: str, payload: dict[str, Any]) -> tuple[str, int | None]:

@@ -217,9 +217,11 @@ async def handle_gitlab_note(
         _RESUME_KEYWORDS,
         PAUSE_LABEL,
         _open_store,
+        classify_command,
         run_pr_command,
         run_thread_reply,
     )
+    from mira.platforms.review_jobs import report_command_failure
 
     attrs = payload.get("object_attributes", {})
     note_body = attrs.get("note", "") or ""
@@ -233,6 +235,7 @@ async def handle_gitlab_note(
     actor = payload.get("user", {}).get("username", "")
     actor_id = payload.get("user", {}).get("id")
 
+    provider = pr_info = None
     try:
         token = await auth.get_token()
         provider = create_provider("gitlab", token)
@@ -345,8 +348,20 @@ async def handle_gitlab_note(
             user_id=actor_id,
             on_skip=on_skip,
         )
-    except Exception:
+    except Exception as exc:
         logger.exception("Error handling GitLab note on %s/%s!%s", owner, repo, iid)
+        if pr_info is None:
+            await report_command_failure(
+                provider,
+                platform="gitlab",
+                owner=owner,
+                repo=repo,
+                number=iid,
+                pr_url=mr_url,
+                bot_name=bot_name,
+                command=classify_command(note_body, mention_names(bot_name, None)),
+                exc=exc,
+            )
 
 
 async def dispatch_gitlab_event(

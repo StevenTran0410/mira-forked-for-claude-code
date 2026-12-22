@@ -331,9 +331,11 @@ async def handle_bitbucket_comment(
         _RESUME_KEYWORDS,
         PAUSE_LABEL,
         _open_store,
+        classify_command,
         run_pr_command,
         run_thread_reply,
     )
+    from mira.platforms.review_jobs import report_command_failure
 
     comment = payload.get("comment", {})
     pr = payload.get("pullrequest", {})
@@ -355,6 +357,7 @@ async def handle_bitbucket_comment(
     names = mention_names(bot_name, bot_identity)
     body = _comment_text(comment, bot_ids, bot_identity or bot_name)
 
+    provider = pr_info = None
     try:
         token = await auth.get_token()
         provider = create_provider("bitbucket", token)
@@ -479,8 +482,20 @@ async def handle_bitbucket_comment(
             user_id=actor_id,
             on_skip=on_skip,
         )
-    except Exception:
+    except Exception as exc:
         logger.exception("Error handling Bitbucket comment on %s/%s#%d", owner, repo_name, number)
+        if pr_info is None:
+            await report_command_failure(
+                provider,
+                platform="bitbucket",
+                owner=owner,
+                repo=repo_name,
+                number=number,
+                pr_url=pr_url,
+                bot_name=bot_name,
+                command=classify_command(body, mention_names(bot_name, None)),
+                exc=exc,
+            )
 
 
 async def dispatch_bitbucket_event(
