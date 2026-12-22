@@ -251,6 +251,17 @@ def _remove(path: Path) -> None:
         logger.warning("Could not remove a checkout: %s", type(exc).__name__)
 
 
+async def _remove_when_free(path: Path) -> None:
+    # A cancelled run gets here before its CLI is killed, and Windows keeps a
+    # directory that a process still stands in.
+    for _ in range(20):
+        _remove(path)
+        if not path.exists():
+            return
+        await asyncio.sleep(0.25)
+    logger.warning("A checkout is still in use and was left behind")
+
+
 def sweep_stale(checkout_dir: str = "", max_age: float = STALE_SECONDS) -> int:
     """Remove checkouts a killed process left behind. Only our own names are touched."""
     root = Path(checkout_dir or default_checkout_dir())
@@ -324,4 +335,12 @@ async def checkout(
             with suppress(BaseException):
                 await asyncio.shield(worker)
         _remove(archive)
-        _remove(root)
+        removal = asyncio.ensure_future(_remove_when_free(root))
+        cancelled: asyncio.CancelledError | None = None
+        while not removal.done():
+            try:
+                await asyncio.shield(removal)
+            except asyncio.CancelledError as exc:  # shutdown may ask twice
+                cancelled = exc
+        if cancelled:
+            raise cancelled

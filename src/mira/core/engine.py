@@ -1365,8 +1365,13 @@ class ReviewEngine:
             # times out, we suppress and fall back to the bare failure notice.
             notify_task = getattr(self, "_walkthrough_notify_task", None)
             if notify_task is not None:
-                with contextlib.suppress(Exception):
-                    await notify_task
+                if isinstance(exc, Exception):
+                    with contextlib.suppress(Exception):
+                        await notify_task
+                else:
+                    # A stopping server must not sit out a model call.
+                    notify_task.cancel()
+                    await _asyncio.wait([notify_task])
                 self._walkthrough_notify_task = None
 
             # Update placeholder so the user knows the review failed.

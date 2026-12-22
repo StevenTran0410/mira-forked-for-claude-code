@@ -28,6 +28,7 @@ from mira.claude_code.checkout import sweep_stale
 from mira.config import load_config
 from mira.exceptions import ProviderError
 from mira.platforms.github.auth import GitHubAppAuth
+from mira.platforms.github.poller import cancel_and_wait
 from mira.platforms.github.poller import run_forever as run_github_poller
 from mira.platforms.github.webhook import (
     _verify_signature,
@@ -188,13 +189,7 @@ def create_app(
         )
 
         yield
-        if poll_task is not None:
-            poll_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await poll_task
-        resume_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await resume_task
+        await cancel_and_wait(task for task in (poll_task, resume_task) if task is not None)
         if backfill_task is not None and not backfill_task.done():
             backfill_task.cancel()
         if forgejo_auth is not None and not fj_task.done():

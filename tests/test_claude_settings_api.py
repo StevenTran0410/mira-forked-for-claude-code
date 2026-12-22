@@ -211,12 +211,15 @@ def test_job_detail_has_the_findings_of_that_run_only(tmp_path, monkeypatch):
     store = IndexStore.open("acme", "app")
     for created_at, title in ((now - 3600, "older run"), (now, "this run")):
         event = store.record_review(1, "t", URL, 1, 0, 1, created_at=created_at)
-        store.add_review_comments(event.id, 1, URL, [{"path": "a.py", "line": 3, "title": title}])
+        comment = {"path": "a.py", "line": 3, "title": title, "severity": 4}
+        store.add_review_comments(event.id, 1, URL, [comment])
     store.close()
     client = client_for(db, admin=False)
 
     findings = client.get(f"/api/review-jobs/{job.id}").json()["findings"]
     assert [(f["path"], f["line"], f["title"]) for f in findings] == [("a.py", 3, "this run")]
+    # Reviews store the number; the page shows and colours the name.
+    assert findings[0]["severity"] == "blocker"
     waiting = db.create_review_job(owner="acme", repo="app", pr_number=1, state="queued")
     assert client.get(f"/api/review-jobs/{waiting.id}").json()["findings"] is None
 
