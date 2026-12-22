@@ -116,9 +116,13 @@ class ClaudeCLIProvider:
         try:
             raise_if_paused()
             result = await (self._runner or get_runner(self.claude)).run(request)
-        except UsageLimitError as exc:
-            self.usage_limit = exc
-            set_pause(exc.resets_at, str(getattr(exc, "params", {}).get("message") or exc))
+        except LLMError as exc:
+            # A failed run still used tokens.
+            if usage := getattr(exc, "usage", None):
+                self._account(usage)
+            if isinstance(exc, UsageLimitError):
+                self.usage_limit = exc
+                set_pause(exc.resets_at, str(getattr(exc, "params", {}).get("message") or exc))
             raise
         self._account(result.usage)
         return result

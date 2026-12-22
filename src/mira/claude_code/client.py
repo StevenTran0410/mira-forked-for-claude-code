@@ -8,7 +8,13 @@ import httpx
 
 from mira.claude_code.cli import LocalRunner
 from mira.claude_code.errors import claude_error
-from mira.claude_code.types import ClaudeRequest, ClaudeResult, Runner, RunnerStatus
+from mira.claude_code.types import (
+    ClaudeRequest,
+    ClaudeResult,
+    ClaudeUsage,
+    Runner,
+    RunnerStatus,
+)
 from mira.config import ClaudeConfig
 from mira.error_messages import LLM_ERROR_MESSAGES
 from mira.exceptions import LLMError
@@ -21,7 +27,10 @@ def _error_from(response: httpx.Response) -> LLMError:
         body = response.json()
         code = body["code"]
         if code.startswith("claude_") and code in LLM_ERROR_MESSAGES:
-            return claude_error(code, resets_at=body.get("resets_at"), **body.get("params", {}))
+            error = claude_error(code, resets_at=body.get("resets_at"), **body.get("params", {}))
+            if usage := body.get("usage"):
+                error.usage = ClaudeUsage.model_validate(usage)  # type: ignore[attr-defined]
+            return error
     except Exception:  # anything unexpected is reported as a runner failure below
         pass
     return claude_error("claude_runner_unreachable", detail=f"HTTP {response.status_code}")

@@ -13,7 +13,7 @@ one repeats. Options: ``text``, ``structured``, ``usage``, ``cost``, ``reset``
 
 Scenarios: ok_text, ok_structured, usage (all usage fields), session_limit,
 weekly_limit, not_logged_in, model_not_found, credit, rate_429, overloaded_529,
-max_turns, schema_retries, missing_structured, invalid_structured, slow (also
+api_error (``message``, ``status``), max_turns, schema_retries, missing_structured, invalid_structured, slow (also
 starts a child that writes ``child.pid``), truncated, garbage, stderr_exit, huge.
 
 ``install(directory)`` writes a wrapper (.cmd on Windows) that runs this file
@@ -111,6 +111,8 @@ def _output(scenario: str, options: dict) -> dict:
     }
     if scenario in errors:
         return _api_error(*errors[scenario])
+    if scenario == "api_error":
+        return _api_error(str(options["message"]), options.get("status"))
     if scenario == "max_turns":
         return _result(subtype="error_max_turns", is_error=True, errors=["max turns"])
     if scenario == "schema_retries":
@@ -176,7 +178,9 @@ def main() -> None:
         (directory / "child.pid").write_text(str(child.pid), encoding="utf-8")
         time.sleep(60)
     elif scenario == "truncated":
-        print(json.dumps(_result(result="hello"))[:40])
+        cut = json.dumps(_result(result=options.get("text", "hello")))[:-5]
+        print(cut)
+        sys.exit(int(options.get("exit", 0)))
     elif scenario == "garbage":
         sys.stdout.buffer.write(b"\xff\xfe not json {oops\n")
     elif scenario == "stderr_exit":

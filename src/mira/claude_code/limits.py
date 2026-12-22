@@ -8,6 +8,8 @@ from datetime import datetime, timedelta, tzinfo
 from zoneinfo import ZoneInfo
 
 DEFAULT_WAIT_SECONDS = 30 * 60
+# No plan limit is longer than a week; anything further off is a misread.
+MAX_WAIT_SECONDS = 8 * 24 * 3600
 
 _LIMIT = re.compile(
     r"you['’]ve (?:hit|reached) your (?:(?:session|weekly|opus|sonnet|fable|usage|\d+-hour) )?limit"
@@ -42,6 +44,14 @@ def _zone(name: str | None) -> tzinfo | None:
         return None
 
 
+def _epoch_after(moment: datetime, now: float) -> float | None:
+    """The first of the wall time's two instants (DST fall back) after ``now``."""
+    for fold in (0, 1):
+        if (epoch := moment.replace(fold=fold).timestamp()) > now:
+            return epoch
+    return None
+
+
 def parse_reset(text: str, now: float) -> float | None:
     """Epoch of the next moment matching the message's "resets ..." part."""
     match = _RESET.search(text)
@@ -72,21 +82,23 @@ def parse_reset(text: str, now: float) -> float | None:
         if match["month"]:
             month = _MONTHS.index(match["month"].lower()) + 1
             candidate = candidate.replace(month=month, day=int(match["day"]))
-            if candidate <= base:
+            if _epoch_after(candidate, now) is None:
                 candidate = candidate.replace(year=candidate.year + 1)
         elif match["weekday"]:
             ahead = (_WEEKDAYS.index(match["weekday"].lower()) - base.weekday()) % 7
             candidate += timedelta(days=ahead)
-            if candidate <= base:
+            if _epoch_after(candidate, now) is None:
                 candidate += timedelta(days=7)
-        elif candidate <= base:
+        elif _epoch_after(candidate, now) is None:
             candidate += timedelta(days=1)
     except ValueError:
         return None
-    return candidate.timestamp()
+    return _epoch_after(candidate, now)
 
 
 def reset_time(text: str, now: float | None = None) -> float:
     now = time.time() if now is None else now
     parsed = parse_reset(text, now)
-    return parsed if parsed is not None else now + DEFAULT_WAIT_SECONDS
+    if parsed is None or parsed - now > MAX_WAIT_SECONDS:
+        return now + DEFAULT_WAIT_SECONDS
+    return parsed
