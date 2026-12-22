@@ -492,6 +492,15 @@ def _load_yaml(path: Path) -> dict[str, Any]:
 
 _global_defaults: dict[str, Any] = {}
 
+_CLAUDE_ENV = {
+    "MIRA_CLAUDE_AUTH": "auth_mode",
+    "MIRA_CLAUDE_CONFIG_DIR": "config_dir",
+    "MIRA_CHECKOUT_DIR": "checkout_dir",
+    "MIRA_CLAUDE_RUNNER_URL": "runner_url",
+    "MIRA_CLAUDE_ACCOUNT": "account",
+    "MIRA_CLAUDE_CONCURRENCY": "concurrency",
+}
+
 _DEPLOYMENT_ONLY_LLM_KEYS = frozenset(
     {
         "provider",
@@ -621,6 +630,13 @@ def load_config(
         data["llm"] = {"model": env_model}
     elif env_model and "model" not in data.get("llm", {}):
         data.setdefault("llm", {})["model"] = env_model
+
+    # Claude runner settings from the environment; a config file wins.
+    env_claude = {
+        field: value for env, field in _CLAUDE_ENV.items() if (value := os.environ.get(env))
+    }
+    if env_claude:
+        data["claude"] = {**env_claude, **(data.get("claude") or {})}
 
     try:
         return MiraConfig.model_validate(data)

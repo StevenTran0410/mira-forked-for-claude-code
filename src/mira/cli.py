@@ -514,6 +514,23 @@ def serve(
     uvicorn.run(app, host=host, port=port)
 
 
+@main.command("claude-runner")
+@click.option("--host", default="127.0.0.1", show_default=True, help="Bind address")
+@click.option("--port", default=8100, show_default=True, type=int, help="Bind port")
+def claude_runner(host: str, port: int) -> None:
+    """Serve the Claude Code runner (needs MIRA_RUNNER_SECRET)."""
+    import uvicorn
+
+    from mira.claude_code.runner_server import create_runner_app
+
+    logging.basicConfig(level=logging.INFO, format="%(name)s %(levelname)s: %(message)s")
+    try:
+        app = create_runner_app()
+    except MiraError as e:
+        raise click.ClickException(str(e)) from e
+    uvicorn.run(app, host=host, port=port)
+
+
 @main.command("backfill-contributors")
 @click.option(
     "--repo",
