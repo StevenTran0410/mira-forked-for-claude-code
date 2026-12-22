@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Platform-neutral webhook handlers — shared by the GitHub and GitLab
 webhook layers. Each takes a provider/auth and operates through the engine;
 none is tied to a specific platform's payload shape."""
@@ -12,18 +13,32 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader
 
+from mira.branding import DEFAULT_MENTION, DOCS_URL, SHORT_NAME
+from mira.claude_code.policy import check_pr, only_author, repo_engine
+from mira.claude_code.settings import claude_config, engine_for
 from mira.config import load_config
-from mira.core.engine import ReviewEngine
-from mira.core.review_status import tracker as review_tracker
+from mira.core.claude_reviewer import ClaudeReviewer
+from mira.core.engine import ReviewEngine, usage_limit_notice
+from mira.core.review_status import tracker as review_tracker  # noqa: F401 - public here
+from mira.dashboard.db import redact
 from mira.dashboard.models_config import llm_config_for
+from mira.exceptions import UsageLimitError
 from mira.index.store import IndexStore
 from mira.llm import create_llm
 from mira.llm.prompts.operator import with_operator_instructions
 from mira.llm.prompts.review import build_conversation_prompt
 from mira.llm.tool_schemas import SUBMIT_THREAD_REPLY_TOOL
 from mira.llm.utils import strip_code_fences, strip_think_blocks
+from mira.models import PRInfo
 from mira.platforms.command_policy import is_command_allowed
 from mira.platforms.mentions import strip_mentions
+from mira.platforms.review_jobs import (
+    dispatch_completed,
+    publish_skip_check,
+    record_permission_failure,
+    record_policy_skip,
+    run_job,
+)
 from mira.platforms.webhook_skips import SkipCallback, SkipReason, noop_skip
 
 logger = logging.getLogger(__name__)
@@ -80,22 +95,63 @@ def _open_store(owner: str, repo: str, platform: str = "github") -> IndexStore:
 def _help_message(bot_name: str) -> str:
     """Markdown help comment listing every command Mira understands."""
     return (
-        f"### Mira commands\n\n"
+        f"### {SHORT_NAME} commands\n\n"
         f"Mention `@{bot_name}` in a PR comment followed by one of these verbs:\n\n"
         f"| Command | What it does |\n"
         f"|---|---|\n"
         f"| `@{bot_name} review` | Re-run the full review on this PR. Useful after force-pushes or when you want a fresh pass. |\n"
         f"| `@{bot_name} review-rest` | Review files that were skipped or not reviewed because a chunk failed. Aliases: `rest`, `continue`. |\n"
-        f"| `@{bot_name} pause` | Pause Mira on this PR. No more reviews until you resume. Adds a `mira-paused` label. |\n"
-        f"| `@{bot_name} resume` | Resume Mira on a paused PR and re-review the latest diff. |\n"
+        f"| `@{bot_name} pause` | Pause {SHORT_NAME} on this PR. No more reviews until you resume. Adds a `mira-paused` label. |\n"
+        f"| `@{bot_name} resume` | Resume {SHORT_NAME} on a paused PR and re-review the latest diff. |\n"
         f"| `@{bot_name} help` | Show this message. Aliases: `?`, `commands`. |\n"
-        f"| `@{bot_name} <anything else>` | Ask a free-form question about the PR. Mira will reply inline using the PR diff as context. |\n\n"
-        f"On an inline review comment Mira posted, reply with `@{bot_name} reject` "
+        f"| `@{bot_name} <anything else>` | Ask a free-form question about the PR. {SHORT_NAME} will reply inline using the PR diff as context. |\n\n"
+        f"On an inline review comment {SHORT_NAME} posted, reply with `@{bot_name} reject` "
         f"(aliases: `dismiss`, `resolve`, `ignore`) to mark the thread resolved and "
-        f"teach Mira not to make similar suggestions in the future.\n\n"
+        f"teach {SHORT_NAME} not to make similar suggestions in the future.\n\n"
         f"To skip a PR entirely, include `@{bot_name} ignore` in the PR body.\n\n"
-        f"Full docs: https://docs.miracode.ai/commands"
+        f"Docs: {DOCS_URL}"
     )
+
+
+def build_engine(
+    provider: Any,
+    bot_name: str,
+    *,
+    config: Any = None,
+    only_paths: set[str] | None = None,
+    repo: tuple[str, str, str] | None = None,
+) -> ReviewEngine:
+    """Engine with per-purpose LLMs; ``only_paths`` makes it a review-rest run."""
+    config = config or load_config()
+    # ``repo`` is (owner, repo, platform). Walkthrough and the other small calls stay on
+    # the configured llm provider under either engine.
+    reviewer = (
+        ClaudeReviewer(claude_config(config), config)
+        if engine_for(config, repo_engine(*repo) if repo else "") == "claude_code"
+        else None
+    )
+    engine = ReviewEngine(
+        claude_reviewer=reviewer,
+        config=config,
+        llm=create_llm(llm_config_for("review", config.llm)),
+        provider=provider,
+        bot_name=bot_name,
+        indexing_llm=create_llm(llm_config_for("indexing", config.llm)),
+        security_llm=create_llm(llm_config_for("security", config.llm)),
+    )
+    if only_paths is not None:
+        engine._review_only_paths = only_paths  # type: ignore[attr-defined]
+    return engine
+
+
+async def _skip_check(provider: Any, pr_url: str, platform: str, reason: str) -> None:
+    """Best effort: show why a command was not run on the PR's head commit."""
+    if platform != "github":
+        return
+    try:
+        await publish_skip_check(provider, await provider.get_pr_info(pr_url), reason)
+    except Exception as exc:
+        logger.warning("Could not report on %s: %s", pr_url, exc)
 
 
 async def run_pr_review(
@@ -117,28 +173,7 @@ async def run_pr_review(
     every platform.
     """
     repo_full = f"{owner}/{repo}"
-
-    # Atomically claim the slot — avoids stacking redundant runs when
-    # two concurrent webhooks arrive. Returns False if already reviewing.
-    if not review_tracker.try_start(repo_full, number, pr_title, pr_url):
-        on_skip(SkipReason.BUSY)
-        logger.info("Review already in progress for %s, skipping", pr_url)
-        return
-
     config = load_config()
-    from mira.dashboard.models_config import llm_config_for
-
-    llm = create_llm(llm_config_for("review", config.llm))
-    indexing_llm = create_llm(llm_config_for("indexing", config.llm))
-    security_llm = create_llm(llm_config_for("security", config.llm))
-    engine = ReviewEngine(
-        config=config,
-        llm=llm,
-        provider=provider,
-        bot_name=bot_name,
-        indexing_llm=indexing_llm,
-        security_llm=security_llm,
-    )
 
     from mira.dashboard.api import _app_db
 
@@ -153,40 +188,29 @@ async def run_pr_review(
     is_indexed = bool(repo_record and repo_record.status == "ready")
 
     logger.info("Reviewing %s (indexed=%s)", pr_url, is_indexed)
-    try:
-        result = await engine.review_pr(pr_url)
-        review_tracker.complete(repo_full, number)
-    except Exception as exc:
-        review_tracker.fail(repo_full, number, str(exc))
-        raise
+    result = await run_job(
+        provider,
+        platform=platform,
+        owner=owner,
+        repo=repo,
+        number=number,
+        pr_url=pr_url,
+        pr_title=pr_title,
+        bot_name=bot_name,
+        on_skip=on_skip,
+        make_engine=lambda: build_engine(
+            provider, bot_name, config=config, repo=(owner, repo, platform)
+        ),
+    )
+    if result is None:
+        return
 
     # The walkthrough comment already carries the "more accurate after indexing"
     # nudge for unindexed repos, so we don't post a separate note here — that
     # would repeat on every push.
 
     logger.info("Review complete for %s", pr_url)
-
-    from mira.models import Severity, build_review_stats
-    from mira.outbound_webhooks import (
-        REVIEW_COMPLETED,
-        REVIEW_HIGH_SEVERITY,
-        dispatch_event,
-    )
-
-    stats = build_review_stats(result.comments)
-    event_data = {
-        "repo": repo_full,
-        "pr_url": pr_url,
-        "number": number,
-        "comments": len(result.comments),
-        "key_issues": len(result.key_issues),
-        "severities": {sev.name.lower(): n for sev, n in stats.items()},
-    }
-    if result.outcome is not None:
-        event_data["outcome"] = json.loads(result.outcome.to_json())
-    await dispatch_event(REVIEW_COMPLETED, event_data)
-    if any(sev >= Severity.WARNING for sev in stats):
-        await dispatch_event(REVIEW_HIGH_SEVERITY, event_data)
+    await dispatch_completed(result, repo_full, pr_url, number)
 
 
 async def run_pr_command(
@@ -208,10 +232,10 @@ async def run_pr_command(
     Dispatches help / review / review-rest / free-form Q&A through the provider
     and engine. Shared by the GitHub and GitLab comment handlers.
     """
-    repo_full = f"{owner}/{repo}"
     config = load_config()
 
     command = classify_command(question, [])
+    lookup_errors: list[Exception] = []
     if not await is_command_allowed(
         config,
         command,
@@ -220,9 +244,25 @@ async def run_pr_command(
         owner=owner,
         repo=repo,
         user_id=user_id,
+        on_error=lookup_errors.append,
     ):
-        if command in {"review", "review_rest"}:
+        if command not in {"review", "review_rest"}:
+            return
+        if lookup_errors:
+            record_permission_failure(
+                platform=platform,
+                owner=owner,
+                repo=repo,
+                number=number,
+                pr_url=pr_url,
+                command=command,
+                exc=lookup_errors[0],
+            )
+            why = "Could not check whether this command is allowed."
+        else:
             on_skip(SkipReason.DENIED)
+            why = SkipReason.DENIED.value[1]
+        await _skip_check(provider, pr_url, platform, why)
         return
 
     # Pause/resume/reject have dedicated handlers; never fall through to a
@@ -231,79 +271,82 @@ async def run_pr_command(
         logger.warning("Command %r cannot run through run_pr_command", command)
         return
 
-    from mira.dashboard.models_config import llm_config_for
-
-    llm = create_llm(llm_config_for("review", config.llm))
-    indexing_llm = create_llm(llm_config_for("indexing", config.llm))
-    security_llm = create_llm(llm_config_for("security", config.llm))
-
-    is_review = command == "review"
-    is_review_rest = command == "review_rest"
-    is_help = command == "help"
-
-    if is_help:
+    if command == "help":
         pr_info_for_help = await provider.get_pr_info(pr_url)
         await provider.post_comment(pr_info_for_help, _help_message(bot_name))
         logger.info("Help requested on %s by @%s", pr_url, actor)
         return
 
-    if is_review_rest:
-        from mira.dashboard.api import _app_db
+    if command in {"review", "review_rest"}:
+        only_paths: set[str] | None = None
+        if command == "review_rest":
+            from mira.dashboard.api import _app_db
 
-        progress = _app_db.get_pr_review_progress(owner, repo, number, platform=platform)
-        if not progress or not progress.skipped_paths:
-            on_skip(SkipReason.NO_REMAINING)
-            pr_info_for_reply = await provider.get_pr_info(pr_url)
-            await provider.post_comment(
-                pr_info_for_reply,
-                f"> @{actor}: nothing left to review — every file in this "
-                "PR has already been covered. 🎉",
+            progress = _app_db.get_pr_review_progress(owner, repo, number, platform=platform)
+            if not progress or not progress.skipped_paths:
+                on_skip(SkipReason.NO_REMAINING)
+                pr_info_for_reply = await provider.get_pr_info(pr_url)
+                await provider.post_comment(
+                    pr_info_for_reply,
+                    f"> @{actor}: nothing left to review — every file in this "
+                    "PR has already been covered. 🎉",
+                )
+                await publish_skip_check(
+                    provider, pr_info_for_reply, SkipReason.NO_REMAINING.value[1]
+                )
+                return
+            only_paths = set(progress.skipped_paths)
+            logger.info("review-rest on %s by @%s — %d file(s)", pr_url, actor, len(only_paths))
+        else:
+            logger.info("Re-review triggered for %s by @%s", pr_url, actor)
+        await run_job(
+            provider,
+            platform=platform,
+            owner=owner,
+            repo=repo,
+            number=number,
+            pr_url=pr_url,
+            pr_title=pr_title,
+            bot_name=bot_name,
+            kind=command,
+            on_skip=on_skip,
+            actor=actor,
+            make_engine=lambda: build_engine(
+                provider,
+                bot_name,
+                config=config,
+                only_paths=only_paths,
+                repo=(owner, repo, platform),
+            ),
+        )
+        return
+
+    pr_info = None
+    try:
+        blocked, pr_info = await check_pr(
+            config,
+            provider,
+            platform=platform,
+            owner=owner,
+            repo=repo,
+            pr_url=pr_url,
+            actor=actor,
+        )
+        if blocked:
+            await record_policy_skip(
+                provider,
+                pr_info,
+                blocked,
+                platform=platform,
+                owner=owner,
+                repo=repo,
+                number=number,
+                pr_url=pr_url,
+                kind=command,
             )
             return
-        engine = ReviewEngine(
-            config=config,
-            llm=llm,
-            provider=provider,
-            bot_name=bot_name,
-            indexing_llm=indexing_llm,
-            security_llm=security_llm,
-        )
-        engine._review_only_paths = set(progress.skipped_paths)  # type: ignore[attr-defined]
-        if not review_tracker.try_start(repo_full, number, pr_title, pr_url):
-            on_skip(SkipReason.BUSY)
-            logger.info("Review already in progress for %s, skipping", pr_url)
-            return
-        logger.info(
-            "review-rest on %s by @%s — %d file(s)", pr_url, actor, len(progress.skipped_paths)
-        )
-        try:
-            await engine.review_pr(pr_url)
-            review_tracker.complete(repo_full, number)
-        except Exception as exc:
-            review_tracker.fail(repo_full, number, str(exc))
-            raise
-    elif is_review:
-        engine = ReviewEngine(
-            config=config,
-            llm=llm,
-            provider=provider,
-            bot_name=bot_name,
-            indexing_llm=indexing_llm,
-            security_llm=security_llm,
-        )
-        if not review_tracker.try_start(repo_full, number, pr_title, pr_url):
-            on_skip(SkipReason.BUSY)
-            logger.info("Review already in progress for %s, skipping", pr_url)
-            return
-        logger.info("Re-review triggered for %s by @%s", pr_url, actor)
-        try:
-            await engine.review_pr(pr_url)
-            review_tracker.complete(repo_full, number)
-        except Exception as exc:
-            review_tracker.fail(repo_full, number, str(exc))
-            raise
-    else:
-        pr_info = await provider.get_pr_info(pr_url)
+        llm = create_llm(llm_config_for("review", config.llm))
+        pr_info = pr_info or await provider.get_pr_info(pr_url)
         diff_text = await provider.get_pr_diff(pr_info)
         messages = build_conversation_prompt(
             question=question,
@@ -315,6 +358,21 @@ async def run_pr_command(
         response = await llm.complete(messages, json_mode=False)
         await provider.post_comment(pr_info, f"> @{actor} asked: {question}\n\n{response}")
         logger.info("Replied to comment on %s", pr_url)
+    except Exception as exc:
+        logger.error("Could not answer the question on %s: %s", pr_url, redact(str(exc)))
+        why = (
+            usage_limit_notice(exc).replace(
+                "Review paused: usage limit reached, continues automatically after",
+                "the usage limit is reached, please ask again after",
+            )
+            if isinstance(exc, UsageLimitError)
+            else f"something went wrong ({type(exc).__name__}), please try again"
+        )
+        target = pr_info or PRInfo("", "", "", "", pr_url, number, owner, repo, platform=platform)
+        try:
+            await provider.post_comment(target, f"> @{actor}: I couldn't answer that: {why}.")
+        except Exception as post_exc:
+            logger.warning("Could not report on %s: %s", pr_url, redact(str(post_exc)))
 
 
 async def run_thread_reply(
@@ -329,7 +387,7 @@ async def run_thread_reply(
     comment_path: str = "",
     comment_line: int = 0,
     actor: str = "",
-    bot_name: str = "miracodeai",
+    bot_name: str = DEFAULT_MENTION,
     platform: str = "github",
     user_id: int | str | None = None,
 ) -> None:
@@ -350,6 +408,21 @@ async def run_thread_reply(
         repo=pr_info.repo,
         user_id=user_id,
     ):
+        return
+    blocked, full_info = await check_pr(
+        config,
+        provider,
+        platform=platform,
+        owner=pr_info.owner,
+        repo=pr_info.repo,
+        pr_url=pr_info.url,
+        actor=actor,
+        pr_info=pr_info,
+    )
+    if blocked:
+        logger.info("Thread reply on %s skipped: %s", pr_info.url, blocked.code)
+        if platform == "github" and full_info is not None:
+            await publish_skip_check(provider, full_info, blocked.reason)
         return
     llm = create_llm(llm_config_for("indexing", config.llm))
     prompt = _THREAD_REPLY_TEMPLATE.render(
@@ -524,10 +597,26 @@ async def run_pr_merged_learning(
                 config = load_config()
                 from mira.dashboard.models_config import llm_config_for
 
-                indexing_llm = create_llm(llm_config_for("indexing", config.llm))
-                llm_rules = await synthesize_from_human_reviews(
-                    store, indexing_llm, include_author_metadata=config.llm.include_author_metadata
+                # The other learning above needs no model and always runs.
+                blocked, _ = await check_pr(
+                    config,
+                    provider,
+                    platform=platform,
+                    owner=owner,
+                    repo=repo,
+                    pr_url=pr_url,
+                    pr_info=pr_info,
                 )
+                if blocked:
+                    logger.info("Rule synthesis on %s skipped: %s", pr_url, blocked.code)
+                else:
+                    indexing_llm = create_llm(llm_config_for("indexing", config.llm))
+                    llm_rules = await synthesize_from_human_reviews(
+                        store,
+                        indexing_llm,
+                        include_author_metadata=config.llm.include_author_metadata,
+                        only_pr_author=only_author(config),
+                    )
             except Exception as exc:
                 logger.warning("LLM rule synthesis failed for %s: %s", pr_url, exc)
     finally:

@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """In-memory indexing status tracker."""
 
 from __future__ import annotations
@@ -5,6 +6,8 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import dataclass
+
+PUSH_INDEXABLE_STATUSES = frozenset({"ready", "indexing", "incomplete"})
 
 
 @dataclass

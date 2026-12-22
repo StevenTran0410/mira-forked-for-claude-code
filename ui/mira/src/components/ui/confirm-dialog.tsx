@@ -1,4 +1,6 @@
+// Modified by the Mira forked for Claude Code project; see NOTICE.
 import { Loader2 } from "lucide-react"
+import { useRef } from "react"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -37,9 +39,20 @@ export function ConfirmDialog({
   loading?: boolean
   onConfirm: () => void
 }) {
+  // There is no DialogTrigger, so focus has to be handed back by hand.
+  const opener = useRef<HTMLElement | null>(null)
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent
+        className="sm:max-w-md"
+        onOpenAutoFocus={() => {
+          opener.current = document.activeElement as HTMLElement | null
+        }}
+        onCloseAutoFocus={(e) => {
+          e.preventDefault()
+          opener.current?.focus()
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}

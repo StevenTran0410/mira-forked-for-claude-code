@@ -1,5 +1,6 @@
+<!-- Modified by the Mira forked for Claude Code project; see NOTICE. -->
 <!--
-Thanks for contributing to Mira!
+Thanks for contributing!
 
 Before opening this PR, please ensure:
 - [ ] Tests pass locally (`uv run pytest tests/`)

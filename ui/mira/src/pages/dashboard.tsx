@@ -1,5 +1,6 @@
+// Modified by the Mira forked for Claude Code project; see NOTICE.
 import { useEffect, useState } from "react"
-import { useNavigate } from "react-router"
+import { Link, useNavigate } from "react-router"
 import {
   Area,
   AreaChart,
@@ -12,6 +13,7 @@ import {
   YAxis,
 } from "recharts"
 
+import { ReviewHealthBanner } from "@/components/dashboard/claude-banner"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -29,12 +31,7 @@ import {
 } from "@/components/ui/chart"
 import { GitHubIcon } from "@/components/ui/github-icon"
 import { Skeleton } from "@/components/ui/skeleton"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableRow,
-} from "@/components/ui/table"
+import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table"
 import { api, type OrgLearnedRuleModel } from "@/lib/api"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
 
@@ -42,21 +39,24 @@ export function DashboardPage() {
   useDocumentTitle("Dashboard")
   const [period, setPeriod] = useState<"day" | "week" | "month">("day")
 
-  const { data: stats, loading: statsLoading } = useAsync(() => api.getOrgStats(), [])
+  const { data: stats, loading: statsLoading } = useAsync(
+    () => api.getOrgStats(),
+    []
+  )
   const { data: timeseries, loading: timeseriesLoading } = useAsync(
     () => api.getTimeseries(period),
-    [period],
+    [period]
   )
   // Vulnerability widget — populated by the OSV poller. Swallow errors so a
   // missing endpoint or transient failure just hides the card.
   const { data: vulnSummary } = useAsync(
     () => api.getVulnerabilitiesSummary().catch(() => null),
-    [],
+    []
   )
   // Pending learnings awaiting admin approval — surfaced as a nudge.
   const { data: pendingLearnings } = useAsync(
     () => api.listLearnedRules("pending").catch(() => []),
-    [],
+    []
   )
 
   const [indexingJobs, setIndexingJobs] = useState<
@@ -67,7 +67,10 @@ export function DashboardPage() {
   const hasActiveJob = indexingJobs.some((j) => j.status === "indexing")
   useEffect(() => {
     const poll = () => {
-      api.getIndexingStatus().then(setIndexingJobs).catch(() => {})
+      api
+        .getIndexingStatus()
+        .then(setIndexingJobs)
+        .catch(() => {})
     }
     poll()
     const interval = setInterval(poll, hasActiveJob ? 3000 : 30000)
@@ -92,7 +95,13 @@ export function DashboardPage() {
       }
       return acc
     },
-    { blockers: 0, warnings: 0, suggestions: 0, comments: 0, categories: {} as Record<string, number> },
+    {
+      blockers: 0,
+      warnings: 0,
+      suggestions: 0,
+      comments: 0,
+      categories: {} as Record<string, number>,
+    }
   )
 
   return (
@@ -104,14 +113,16 @@ export function DashboardPage() {
         </p>
       </div>
 
+      <ReviewHealthBanner />
+
       {/* Indexing status */}
       {activeJobs.length > 0 && (
         <Card className="relative overflow-hidden border-primary/30 bg-primary/5">
           {/* Shimmer bar */}
-          <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary to-transparent [background-size:200%_100%] [animation:shimmer_2s_linear_infinite]" />
+          <div className="absolute inset-x-0 top-0 h-px [animation:shimmer_2s_linear_infinite] bg-gradient-to-r from-transparent via-primary to-transparent [background-size:200%_100%]" />
           <CardContent className="flex items-center gap-4 p-4">
             <div className="relative flex h-8 w-8 items-center justify-center">
-              <div className="absolute inset-1 rounded-full border-2 border-primary/40 border-t-primary [animation:spin_1s_linear_infinite]" />
+              <div className="absolute inset-1 [animation:spin_1s_linear_infinite] rounded-full border-2 border-primary/40 border-t-primary" />
             </div>
             <div className="flex-1">
               <p className="text-sm font-medium">
@@ -127,12 +138,16 @@ export function DashboardPage() {
       )}
 
       {/* Stat cards */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
         <Card>
           <CardHeader className="pb-2">
             <CardDescription>PRs Reviewed</CardDescription>
             <CardTitle className="text-4xl tabular-nums">
-              {statsLoading ? <Skeleton className="h-9 w-16" /> : (rs?.total_reviews ?? 0)}
+              {statsLoading ? (
+                <Skeleton className="h-9 w-16" />
+              ) : (
+                (rs?.total_reviews ?? 0)
+              )}
             </CardTitle>
           </CardHeader>
           <CardFooter className="flex-col items-start gap-1 text-sm">
@@ -160,7 +175,11 @@ export function DashboardPage() {
           <CardHeader className="pb-2">
             <CardDescription>Issues Found</CardDescription>
             <CardTitle className="text-4xl tabular-nums">
-              {statsLoading ? <Skeleton className="h-9 w-16" /> : (rs?.total_comments ?? 0)}
+              {statsLoading ? (
+                <Skeleton className="h-9 w-16" />
+              ) : (
+                (rs?.total_comments ?? 0)
+              )}
             </CardTitle>
           </CardHeader>
           <CardFooter className="flex-col items-start gap-1 text-sm">
@@ -219,7 +238,11 @@ export function DashboardPage() {
           <CardHeader className="pb-2">
             <CardDescription>Repositories</CardDescription>
             <CardTitle className="text-4xl tabular-nums">
-              {statsLoading ? <Skeleton className="h-9 w-12" /> : (stats?.total_repos ?? 0)}
+              {statsLoading ? (
+                <Skeleton className="h-9 w-12" />
+              ) : (
+                (stats?.total_repos ?? 0)
+              )}
             </CardTitle>
           </CardHeader>
           <CardFooter className="flex-col items-start gap-1 text-sm">
@@ -243,9 +266,7 @@ export function DashboardPage() {
       </div>
 
       {/* Security alerts — populated by the OSV poller. */}
-      {vulnSummary && (
-        <SecurityAlertsCard summary={vulnSummary} />
-      )}
+      {vulnSummary && <SecurityAlertsCard summary={vulnSummary} />}
 
       {/* Nudge to review learnings waiting on admin approval. */}
       {pendingLearnings && pendingLearnings.length > 0 && (
@@ -258,7 +279,7 @@ export function DashboardPage() {
           <button
             key={p}
             onClick={() => setPeriod(p)}
-            className={`inline-flex h-8 items-center rounded-md border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+            className={`inline-flex h-8 items-center rounded-md border px-3 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none ${
               period === p
                 ? "border-primary bg-primary/10 text-primary"
                 : "border-input bg-background text-muted-foreground hover:bg-accent hover:text-accent-foreground"
@@ -270,7 +291,7 @@ export function DashboardPage() {
       </div>
 
       {/* Line charts */}
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle>Lines Reviewed</CardTitle>
@@ -280,7 +301,11 @@ export function DashboardPage() {
             {timeseriesLoading ? (
               <ChartSkeleton />
             ) : timeseries && timeseries.length > 0 ? (
-              <LinesChart key={period} data={timeseries} useBars={period !== "day"} />
+              <LinesChart
+                key={period}
+                data={timeseries}
+                useBars={period !== "day"}
+              />
             ) : (
               <Empty />
             )}
@@ -296,7 +321,11 @@ export function DashboardPage() {
             {timeseriesLoading ? (
               <ChartSkeleton />
             ) : timeseries && timeseries.length > 0 ? (
-              <ReviewsChart key={period} data={timeseries} useBars={period !== "day"} />
+              <ReviewsChart
+                key={period}
+                data={timeseries}
+                useBars={period !== "day"}
+              />
             ) : (
               <Empty />
             )}
@@ -312,7 +341,11 @@ export function DashboardPage() {
             {timeseriesLoading ? (
               <ChartSkeleton />
             ) : timeseries && timeseries.length > 0 ? (
-              <TokensChart key={period} data={timeseries} useBars={period !== "day"} />
+              <TokensChart
+                key={period}
+                data={timeseries}
+                useBars={period !== "day"}
+              />
             ) : (
               <Empty />
             )}
@@ -323,7 +356,9 @@ export function DashboardPage() {
         <Card>
           <CardHeader>
             <CardTitle>Issue Severity</CardTitle>
-            <CardDescription>Comments by severity level per period</CardDescription>
+            <CardDescription>
+              Comments by severity level per period
+            </CardDescription>
           </CardHeader>
           <CardContent>
             {timeseriesLoading ? (
@@ -337,7 +372,6 @@ export function DashboardPage() {
         </Card>
       </div>
 
-
       {/* Category bar chart — full width */}
       {periodStats && Object.keys(periodStats.categories).length > 0 && (
         <Card>
@@ -348,7 +382,10 @@ export function DashboardPage() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <CategoryBarChart key={period} categories={periodStats.categories} />
+            <CategoryBarChart
+              key={period}
+              categories={periodStats.categories}
+            />
           </CardContent>
         </Card>
       )}
@@ -385,7 +422,20 @@ function formatDate(d: string) {
   if (d.length === 7) {
     // "2026-04" → "Apr 2026"
     const [y, m] = d.split("-")
-    const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
+    const months = [
+      "Jan",
+      "Feb",
+      "Mar",
+      "Apr",
+      "May",
+      "Jun",
+      "Jul",
+      "Aug",
+      "Sep",
+      "Oct",
+      "Nov",
+      "Dec",
+    ]
     return `${months[parseInt(m) - 1]} ${y}`
   }
   // day format — show M/D
@@ -412,9 +462,21 @@ type TSPoint = {
   categories: Record<string, number>
 }
 
-function ReviewsChart({ data, useBars }: { data: TSPoint[]; useBars: boolean }) {
+function ReviewsChart({
+  data,
+  useBars,
+}: {
+  data: TSPoint[]
+  useBars: boolean
+}) {
   const xAxis = (
-    <XAxis dataKey="date" tickLine={false} axisLine={false} tickMargin={8} tickFormatter={formatDate} />
+    <XAxis
+      dataKey="date"
+      tickLine={false}
+      axisLine={false}
+      tickMargin={8}
+      tickFormatter={formatDate}
+    />
   )
   if (useBars) {
     return (
@@ -423,8 +485,16 @@ function ReviewsChart({ data, useBars }: { data: TSPoint[]; useBars: boolean }) 
           <CartesianGrid vertical={false} />
           {xAxis}
           <ChartTooltip content={<ChartTooltipContent />} />
-          <Bar dataKey="reviews" fill="var(--color-reviews)" radius={[4, 4, 0, 0]} />
-          <Bar dataKey="comments" fill="var(--color-comments)" radius={[4, 4, 0, 0]} />
+          <Bar
+            dataKey="reviews"
+            fill="var(--color-reviews)"
+            radius={[4, 4, 0, 0]}
+          />
+          <Bar
+            dataKey="comments"
+            fill="var(--color-comments)"
+            radius={[4, 4, 0, 0]}
+          />
         </BarChart>
       </ChartContainer>
     )
@@ -435,8 +505,20 @@ function ReviewsChart({ data, useBars }: { data: TSPoint[]; useBars: boolean }) 
         <CartesianGrid vertical={false} />
         {xAxis}
         <ChartTooltip content={<ChartTooltipContent />} />
-        <Line type="monotone" dataKey="reviews" stroke="var(--color-reviews)" strokeWidth={2} dot={false} />
-        <Line type="monotone" dataKey="comments" stroke="var(--color-comments)" strokeWidth={2} dot={false} />
+        <Line
+          type="monotone"
+          dataKey="reviews"
+          stroke="var(--color-reviews)"
+          strokeWidth={2}
+          dot={false}
+        />
+        <Line
+          type="monotone"
+          dataKey="comments"
+          stroke="var(--color-comments)"
+          strokeWidth={2}
+          dot={false}
+        />
       </LineChart>
     </ChartContainer>
   )
@@ -450,7 +532,13 @@ const tokensConfig = {
 
 function TokensChart({ data, useBars }: { data: TSPoint[]; useBars: boolean }) {
   const xAxis = (
-    <XAxis dataKey="date" tickLine={false} axisLine={false} tickMargin={8} tickFormatter={formatDate} />
+    <XAxis
+      dataKey="date"
+      tickLine={false}
+      axisLine={false}
+      tickMargin={8}
+      tickFormatter={formatDate}
+    />
   )
   if (useBars) {
     return (
@@ -459,7 +547,11 @@ function TokensChart({ data, useBars }: { data: TSPoint[]; useBars: boolean }) {
           <CartesianGrid vertical={false} />
           {xAxis}
           <ChartTooltip content={<ChartTooltipContent />} />
-          <Bar dataKey="tokens_used" fill="var(--color-tokens_used)" radius={[4, 4, 0, 0]} />
+          <Bar
+            dataKey="tokens_used"
+            fill="var(--color-tokens_used)"
+            radius={[4, 4, 0, 0]}
+          />
         </BarChart>
       </ChartContainer>
     )
@@ -470,7 +562,14 @@ function TokensChart({ data, useBars }: { data: TSPoint[]; useBars: boolean }) {
         <CartesianGrid vertical={false} />
         {xAxis}
         <ChartTooltip content={<ChartTooltipContent />} />
-        <Area type="monotone" dataKey="tokens_used" stroke="var(--color-tokens_used)" fill="var(--color-tokens_used)" fillOpacity={0.15} strokeWidth={2} />
+        <Area
+          type="monotone"
+          dataKey="tokens_used"
+          stroke="var(--color-tokens_used)"
+          fill="var(--color-tokens_used)"
+          fillOpacity={0.15}
+          strokeWidth={2}
+        />
       </AreaChart>
     </ChartContainer>
   )
@@ -484,7 +583,13 @@ const linesConfig = {
 
 function LinesChart({ data, useBars }: { data: TSPoint[]; useBars: boolean }) {
   const xAxis = (
-    <XAxis dataKey="date" tickLine={false} axisLine={false} tickMargin={8} tickFormatter={formatDate} />
+    <XAxis
+      dataKey="date"
+      tickLine={false}
+      axisLine={false}
+      tickMargin={8}
+      tickFormatter={formatDate}
+    />
   )
   if (useBars) {
     return (
@@ -493,7 +598,11 @@ function LinesChart({ data, useBars }: { data: TSPoint[]; useBars: boolean }) {
           <CartesianGrid vertical={false} />
           {xAxis}
           <ChartTooltip content={<ChartTooltipContent />} />
-          <Bar dataKey="lines_changed" fill="var(--color-lines_changed)" radius={[4, 4, 0, 0]} />
+          <Bar
+            dataKey="lines_changed"
+            fill="var(--color-lines_changed)"
+            radius={[4, 4, 0, 0]}
+          />
         </BarChart>
       </ChartContainer>
     )
@@ -504,7 +613,11 @@ function LinesChart({ data, useBars }: { data: TSPoint[]; useBars: boolean }) {
         <CartesianGrid vertical={false} />
         {xAxis}
         <ChartTooltip content={<ChartTooltipContent />} />
-        <Area type="monotone" dataKey="lines_changed" stroke="var(--color-lines_changed)" fill="var(--color-lines_changed)"
+        <Area
+          type="monotone"
+          dataKey="lines_changed"
+          stroke="var(--color-lines_changed)"
+          fill="var(--color-lines_changed)"
           fillOpacity={0.15}
           strokeWidth={2}
         />
@@ -516,9 +629,9 @@ function LinesChart({ data, useBars }: { data: TSPoint[]; useBars: boolean }) {
 // ── Severity stacked bar ──
 
 const severityBarConfig = {
-  blockers: { label: "Blockers", color: "oklch(0.95 0 0)" },
-  warnings: { label: "Warnings", color: "oklch(0.65 0 0)" },
-  suggestions: { label: "Suggestions", color: "oklch(0.40 0 0)" },
+  blockers: { label: "Blockers", color: "var(--foreground)" },
+  warnings: { label: "Warnings", color: "var(--chart-2)" },
+  suggestions: { label: "Suggestions", color: "var(--chart-1)" },
 } satisfies ChartConfig
 
 function SeverityStackedBar({ data }: { data: TSPoint[] }) {
@@ -534,9 +647,24 @@ function SeverityStackedBar({ data }: { data: TSPoint[] }) {
           tickFormatter={formatDate}
         />
         <ChartTooltip content={<ChartTooltipContent />} />
-        <Bar dataKey="blockers" stackId="severity" fill="var(--color-blockers)" radius={[0, 0, 0, 0]} />
-        <Bar dataKey="warnings" stackId="severity" fill="var(--color-warnings)" radius={[0, 0, 0, 0]} />
-        <Bar dataKey="suggestions" stackId="severity" fill="var(--color-suggestions)" radius={[4, 4, 0, 0]} />
+        <Bar
+          dataKey="blockers"
+          stackId="severity"
+          fill="var(--color-blockers)"
+          radius={[0, 0, 0, 0]}
+        />
+        <Bar
+          dataKey="warnings"
+          stackId="severity"
+          fill="var(--color-warnings)"
+          radius={[0, 0, 0, 0]}
+        />
+        <Bar
+          dataKey="suggestions"
+          stackId="severity"
+          fill="var(--color-suggestions)"
+          radius={[4, 4, 0, 0]}
+        />
       </BarChart>
     </ChartContainer>
   )
@@ -561,7 +689,11 @@ const catConfig = {
   count: { label: "Issues", color: "var(--chart-2)" },
 } satisfies ChartConfig
 
-function CategoryBarChart({ categories }: { categories: Record<string, number> }) {
+function CategoryBarChart({
+  categories,
+}: {
+  categories: Record<string, number>
+}) {
   const data = Object.entries(categories)
     .sort(([, a], [, b]) => b - a)
     .slice(0, 8)
@@ -570,7 +702,14 @@ function CategoryBarChart({ categories }: { categories: Record<string, number> }
   return (
     <ChartContainer config={catConfig} className="h-[250px] w-full">
       <BarChart data={data} layout="vertical" margin={{ left: 20 }}>
-        <YAxis dataKey="name" type="category" tickLine={false} axisLine={false} width={110} tick={{ fontSize: 12 }} />
+        <YAxis
+          dataKey="name"
+          type="category"
+          tickLine={false}
+          axisLine={false}
+          width={110}
+          tick={{ fontSize: 12 }}
+        />
         <XAxis type="number" hide />
         <ChartTooltip cursor={false} content={<ChartTooltipContent />} />
         <Bar dataKey="count" fill="var(--color-count)" radius={4} />
@@ -590,12 +729,15 @@ function PendingLearningsCard({ rules }: { rules: OrgLearnedRuleModel[] }) {
         <div className="flex items-center justify-between gap-3">
           <div>
             <CardTitle className="text-base">
-              {rules.length} learning{rules.length !== 1 ? "s" : ""} awaiting approval
+              {rules.length} learning{rules.length !== 1 ? "s" : ""} awaiting
+              approval
             </CardTitle>
-            <CardDescription>Approve before they affect reviews.</CardDescription>
+            <CardDescription>
+              Approve before they affect reviews.
+            </CardDescription>
           </div>
           <Button asChild size="sm">
-            <a href={href}>Review &amp; approve</a>
+            <Link to={href}>Review &amp; approve</Link>
           </Button>
         </div>
       </CardHeader>
@@ -608,7 +750,7 @@ function PendingLearningsCard({ rules }: { rules: OrgLearnedRuleModel[] }) {
                 className="cursor-pointer"
                 onClick={() => navigate(href)}
               >
-                <TableCell className="w-px whitespace-nowrap font-mono text-xs text-muted-foreground">
+                <TableCell className="w-px font-mono text-xs whitespace-nowrap text-muted-foreground">
                   <span className="flex items-center gap-1.5">
                     <GitHubIcon className="h-3.5 w-3.5 shrink-0" />
                     {r.owner}/{r.repo}
@@ -622,12 +764,12 @@ function PendingLearningsCard({ rules }: { rules: OrgLearnedRuleModel[] }) {
           </TableBody>
         </Table>
         {more > 0 && (
-          <a
-            href={href}
+          <Link
+            to={href}
             className="block border-t px-4 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted"
           >
             +{more} more pending
-          </a>
+          </Link>
         )}
       </CardContent>
     </Card>
@@ -640,10 +782,26 @@ function SecurityAlertsCard({
   summary: import("@/lib/api").VulnerabilitySummary
 }) {
   const buckets: { label: string; count: number; cls: string }[] = [
-    { label: "Critical", count: summary.critical, cls: "text-red-300" },
-    { label: "High", count: summary.high, cls: "text-orange-300" },
-    { label: "Moderate", count: summary.moderate, cls: "text-yellow-300" },
-    { label: "Low", count: summary.low, cls: "text-zinc-300" },
+    {
+      label: "Critical",
+      count: summary.critical,
+      cls: "text-red-700 dark:text-red-300",
+    },
+    {
+      label: "High",
+      count: summary.high,
+      cls: "text-orange-700 dark:text-orange-300",
+    },
+    {
+      label: "Moderate",
+      count: summary.moderate,
+      cls: "text-yellow-700 dark:text-yellow-300",
+    },
+    {
+      label: "Low",
+      count: summary.low,
+      cls: "text-zinc-600 dark:text-zinc-300",
+    },
   ]
 
   return (
@@ -656,12 +814,12 @@ function SecurityAlertsCard({
               {summary.total}
             </CardTitle>
           </div>
-          <a
-            href="/vulnerabilities"
+          <Link
+            to="/vulnerabilities"
             className="text-xs font-medium text-muted-foreground underline-offset-2 hover:underline"
           >
             View all →
-          </a>
+          </Link>
         </div>
       </CardHeader>
       <CardFooter>
@@ -675,7 +833,7 @@ function SecurityAlertsCard({
               .filter((b) => b.count > 0)
               .map((b) => (
                 <div key={b.label} className="flex items-center gap-1.5">
-                  <span className={`tabular-nums font-semibold ${b.cls}`}>
+                  <span className={`font-semibold tabular-nums ${b.cls}`}>
                     {b.count}
                   </span>
                   <span className="text-muted-foreground">{b.label}</span>

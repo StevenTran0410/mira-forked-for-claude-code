@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """FastAPI webhook server — serves GitHub, GitLab, Forgejo and/or Bitbucket
 plus the dashboard UI.
 
@@ -15,6 +16,7 @@ import os
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -22,12 +24,27 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from mira.branding import DEFAULT_MENTION, PRODUCT_NAME
+from mira.claude_code.checkout import sweep_stale
+from mira.config import load_config
+from mira.exceptions import ProviderError
 from mira.platforms.github.auth import GitHubAppAuth
+from mira.platforms.github.poller import cancel_and_wait
+from mira.platforms.github.poller import run_forever as run_github_poller
 from mira.platforms.github.webhook import (
     _verify_signature,
     backfill_missing_indexes,
     dispatch_github_event,
 )
+from mira.platforms.index_handlers import reconcile_repo_index_statuses, resume_index
+from mira.platforms.review_jobs import (
+    recover_interrupted,
+    register_index_runner,
+    register_provider_factory,
+    resume_loop,
+)
+from mira.providers import create_provider
+from mira.redact import install_log_scrubber
 
 logger = logging.getLogger(__name__)
 
@@ -40,10 +57,42 @@ def _json_status(status: str) -> Response:
     )
 
 
+def _register_provider_factories(
+    app_auth: GitHubAppAuth | None, gitlab_auth: Any, forgejo_auth: Any, bitbucket_auth: Any
+) -> None:
+    """Resumed jobs rebuild providers the same way each webhook module does."""
+    if app_auth is not None:
+
+        def github(owner: str, repo: str) -> Any:
+            from mira.dashboard.api import _app_db
+
+            record = _app_db.get_repo(owner, repo, platform="github")
+            if record is None or not record.installation_id:
+                raise ProviderError(f"No GitHub App installation recorded for {owner}/{repo}")
+            return create_provider(
+                "github", partial(app_auth.get_installation_token, record.installation_id)
+            )
+
+        register_provider_factory("github", github)
+
+    for platform, auth in (
+        ("gitlab", gitlab_auth),
+        ("forgejo", forgejo_auth),
+        ("bitbucket", bitbucket_auth),
+    ):
+        if auth is None:
+            continue
+
+        async def static(owner: str, repo: str, platform: str = platform, auth: Any = auth) -> Any:
+            return create_provider(platform, await auth.get_token())
+
+        register_provider_factory(platform, static)
+
+
 def create_app(
     app_auth: GitHubAppAuth | None = None,
     webhook_secret: str | None = None,
-    bot_name: str = "miracodeai",
+    bot_name: str = DEFAULT_MENTION,
     *,
     gitlab_auth: Any = None,
     gitlab_webhook_secret: str | None = None,
@@ -52,7 +101,8 @@ def create_app(
     bitbucket_auth: Any = None,
     bitbucket_webhook_secret: str | None = None,
 ) -> FastAPI:
-    """Create the FastAPI app. GitHub (``app_auth`` + ``webhook_secret``) and
+    """Create the FastAPI app. GitHub (``app_auth``; its webhook route also needs
+    ``webhook_secret``, polling does not) and
     GitLab (``gitlab_auth`` + ``gitlab_webhook_secret``) routes each activate
     only when their creds are supplied, so a deployment can serve one or both.
     """
@@ -61,6 +111,8 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        await asyncio.to_thread(reconcile_repo_index_statuses)
+
         # Backfill is a GitHub-installation concept; skip it on GitLab-only.
         backfill_task = (
             asyncio.create_task(backfill_missing_indexes(app_auth))
@@ -122,12 +174,23 @@ def create_app(
         vuln_task.add_done_callback(
             lambda t: (
                 logger.warning("Vuln poller crashed: %s", t.exception())
-                if t.exception() and not t.cancelled()
+                if not t.cancelled() and t.exception()
                 else None
             )
         )
 
+        recover_interrupted()
+        sweep_stale(load_config().claude.checkout_dir)
+        resume_task = asyncio.create_task(resume_loop(bot_name))
+        # Runs even while polling is off, so the dashboard can turn it on.
+        poll_task = (
+            asyncio.create_task(run_github_poller(app_auth, bot_name))
+            if app_auth is not None
+            else None
+        )
+
         yield
+        await cancel_and_wait(task for task in (poll_task, resume_task) if task is not None)
         if backfill_task is not None and not backfill_task.done():
             backfill_task.cancel()
         if forgejo_auth is not None and not fj_task.done():
@@ -137,7 +200,12 @@ def create_app(
         if not vuln_task.done():
             vuln_task.cancel()
 
-    app = FastAPI(title="Mira", lifespan=lifespan)
+    install_log_scrubber()
+    _register_provider_factories(app_auth, gitlab_auth, forgejo_auth, bitbucket_auth)
+    auths = {"gitlab": gitlab_auth, "forgejo": forgejo_auth, "bitbucket": bitbucket_auth}
+    register_index_runner(partial(resume_index, app_auth=app_auth, auths=auths))
+
+    app = FastAPI(title=PRODUCT_NAME, lifespan=lifespan)
 
     @app.get("/health")
     async def health() -> dict[str, str]:

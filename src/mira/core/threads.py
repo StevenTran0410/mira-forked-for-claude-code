@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Resolve and verify PR review threads filed in earlier rounds."""
 
 from __future__ import annotations
@@ -114,6 +115,7 @@ async def resolve_verified_threads(
     bot_name: str | None,
     dry_run: bool,
     custom_instructions: str = "",
+    apply: bool = True,
 ) -> tuple[int, int, list[UnresolvedThread], list[ThreadDecision]]:
     """Resolve unresolved bot threads the LLM confirms as fixed.
 
@@ -170,7 +172,7 @@ async def resolve_verified_threads(
     ]
 
     resolved = 0
-    if verified_ids:
+    if verified_ids and apply:
         if dry_run:
             resolved = len(verified_ids)
             logger.info("Dry run: would resolve %d thread(s): %s", resolved, verified_ids)

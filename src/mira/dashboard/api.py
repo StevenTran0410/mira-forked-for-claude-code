@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """FastAPI dashboard API for the Mira UI."""
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ import os
 from collections.abc import Generator
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -22,11 +23,13 @@ from pydantic import (
 )
 from pydantic_core import InitErrorDetails
 
+from mira.branding import PRODUCT_NAME
 from mira.config import IndexingTemperature
 from mira.dashboard.auth import AuthMiddleware, create_auth_router
 from mira.dashboard.db import AppDatabase, RepoRecord
 from mira.index.relationships import RelationshipStore
 from mira.index.store import IndexingSuperseded, IndexStore
+from mira.models import severity_name
 from mira.review_outcome import ReviewOutcome
 
 logger = logging.getLogger(__name__)
@@ -59,7 +62,7 @@ def register_dashboard(app: FastAPI) -> None:
 
 # Standalone app — initialized at module load, but routes are registered at
 # the bottom of this file, *after* all @router decorators have run.
-app = FastAPI(title="Mira Dashboard API", version="0.11.1")
+app = FastAPI(title=f"{PRODUCT_NAME} Dashboard API", version="0.11.1")
 
 _INDEX_DIR = os.environ.get("MIRA_INDEX_DIR", "/data/indexes")
 
@@ -154,6 +157,9 @@ class RepoDetail(BaseModel):
     external_refs_count: int
     lines_count: int = 0
     last_indexed: str | None = None
+    index_status: str | None = None
+    # Why the last indexing run did not finish.
+    index_error: str = ""
     # Stored auto-review destination-branch policy for this repo:
     # "inherit" (deployment default), "override" (these patterns) or
     # "disable".
@@ -565,9 +571,15 @@ async def _run_initial_indexing(default_mode: str) -> None:
 
     from mira.config import load_config
     from mira.dashboard.models_config import llm_config_for
+    from mira.exceptions import UsageLimitError
     from mira.index.indexer import IndexingRecoveryPending, index_repo
     from mira.llm import create_llm
     from mira.platforms.fetch import EmptyRepoError, make_fetcher
+    from mira.platforms.index_handlers import (
+        incomplete_reason,
+        publish_incomplete_index,
+        queue_index_retry,
+    )
 
     try:
         config = load_config()
@@ -580,6 +592,7 @@ async def _run_initial_indexing(default_mode: str) -> None:
             _app_db.set_repo_status(r.owner, r.repo, "failed", error=str(exc), platform=r.platform)
         return
 
+    limited: UsageLimitError | None = None
     for repo_record in to_index:
         owner, repo, platform = repo_record.owner, repo_record.repo, repo_record.platform
         full_name = f"{owner}/{repo}"
@@ -598,7 +611,16 @@ async def _run_initial_indexing(default_mode: str) -> None:
         job = None
         try:
             store = IndexStore.open(owner, repo, platform=platform, allow_fallback=False)
+            # The claim marks the store pending, so a push before the retry reconciles.
             run = store.claim_index_run()
+            if limited is not None:
+                # Do not start more repos; queue them behind the same reset.
+                with store.index_write(run):
+                    publish_incomplete_index(
+                        _app_db, store, owner, repo, platform, incomplete_reason(limited)
+                    )
+                queue_index_retry(platform, owner, repo, limited)
+                continue
             with store.index_write(run):
                 _app_db.set_repo_status(owner, repo, "indexing", platform=platform)
                 job = tracker.start(full_name)
@@ -624,9 +646,6 @@ async def _run_initial_indexing(default_mode: str) -> None:
                 )
                 tracker.complete(full_name, count, expected=job)
             logger.info("Indexed %s: %d files", full_name, count)
-            from mira.outbound_webhooks import INDEXING_COMPLETED, dispatch_event
-
-            await dispatch_event(INDEXING_COMPLETED, {"repo": full_name, "files_indexed": count})
         except IndexingSuperseded:
             if job is not None:
                 tracker.discard(job)
@@ -634,11 +653,22 @@ async def _run_initial_indexing(default_mode: str) -> None:
         except Exception as exc:
             try:
                 with store.index_write(run) if store is not None and run else nullcontext():
-                    if isinstance(exc, IndexingRecoveryPending):
-                        status = "indexing"
+                    if (
+                        isinstance(exc, (IndexingRecoveryPending, UsageLimitError))
+                        and store is not None
+                    ):
+                        status = "incomplete"
+                        publish_incomplete_index(
+                            _app_db, store, owner, repo, platform, incomplete_reason(exc)
+                        )
+                        if isinstance(exc, UsageLimitError):
+                            limited = exc
+                            queue_index_retry(platform, owner, repo, exc)
                     else:
                         status = "empty" if isinstance(exc, EmptyRepoError) else "failed"
-                    _app_db.set_repo_status(owner, repo, status, error=str(exc), platform=platform)
+                        _app_db.set_repo_status(
+                            owner, repo, status, error=str(exc), platform=platform
+                        )
                     if job is None:
                         logger.exception("Failed to start indexing %s", full_name)
                     elif status == "empty":
@@ -649,6 +679,15 @@ async def _run_initial_indexing(default_mode: str) -> None:
             except IndexingSuperseded:
                 if job is not None:
                     tracker.discard(job)
+        else:
+            from mira.outbound_webhooks import INDEXING_COMPLETED, dispatch_event
+
+            try:
+                await dispatch_event(
+                    INDEXING_COMPLETED, {"repo": full_name, "files_indexed": count}
+                )
+            except Exception:
+                logger.exception("Could not notify index completion for %s", full_name)
         finally:
             if store is not None:
                 store.close()
@@ -1389,12 +1428,29 @@ class TimeSeriesPoint(BaseModel):
 # repos last because its nested-owner detail route is the catch-all fallback.
 # isort: off
 import mira.dashboard.routers.admin  # noqa: E402,F401
+import mira.dashboard.routers.claude  # noqa: E402,F401
 import mira.dashboard.routers.core  # noqa: E402,F401
 import mira.dashboard.routers.relationships  # noqa: E402,F401
 import mira.dashboard.routers.rules  # noqa: E402,F401
 import mira.dashboard.routers.vulnerabilities  # noqa: E402,F401
 import mira.dashboard.routers.repos  # noqa: E402,F401
+import mira.dashboard.routers.review_jobs  # noqa: E402,F401
 # isort: on
+
+
+@router.get("/api/polling/status")
+def get_polling_status() -> dict[str, Any]:
+    """GitHub polling: the current setting plus what the running poller last did."""
+    from mira.claude_code.settings import polling_config
+    from mira.config import load_config
+    from mira.platforms.github.poller import runtime_status
+
+    config = polling_config(load_config())
+    return {
+        "enabled": config.enabled,
+        "interval_seconds": config.interval_seconds,
+        **runtime_status(),
+    }
 
 
 @router.get("/api/activity/{owner}/{repo}/{pr_number}", response_model=ActivityDetailModel)
@@ -1421,7 +1477,7 @@ def get_activity_detail(owner: str, repo: str, pr_number: int) -> ActivityDetail
                     review_id=c.review_id,
                     path=c.path,
                     line=c.line,
-                    severity=c.severity,
+                    severity=severity_name(c.severity),
                     category=c.category,
                     title=c.title,
                     body=c.body,

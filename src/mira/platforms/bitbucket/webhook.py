@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Bitbucket Cloud webhook handling: HMAC-SHA256 signature verification, event
 normalization, handlers.
 
@@ -27,6 +28,8 @@ from urllib.parse import quote
 import httpx
 
 from mira.config import load_config
+from mira.dashboard.db import redact
+from mira.index.status import PUSH_INDEXABLE_STATUSES
 from mira.platforms import profiles
 from mira.platforms.auth import PlatformAuth
 from mira.platforms.base_branch_policy import base_branch_is_filtered_for_repo
@@ -211,7 +214,7 @@ async def handle_bitbucket_pr(
                 "repo": f"{owner}/{repo_name}",
                 "pr_url": _pr_url(payload),
                 "number": number,
-                "error": str(exc),
+                "error": redact(str(exc)),
             },
         )
 
@@ -276,7 +279,7 @@ async def handle_bitbucket_push(
         return
 
     repo_record = _get_app_db().get_repo(owner, repo_name, platform="bitbucket")
-    if not repo_record or repo_record.status not in ("ready", "indexing"):
+    if not repo_record or repo_record.status not in PUSH_INDEXABLE_STATUSES:
         logger.debug("Bitbucket push to %s/%s skipped — not indexed", owner, repo_name)
         on_skip(SkipReason.INDEX_STATUS)
         return
@@ -331,9 +334,11 @@ async def handle_bitbucket_comment(
         _RESUME_KEYWORDS,
         PAUSE_LABEL,
         _open_store,
+        classify_command,
         run_pr_command,
         run_thread_reply,
     )
+    from mira.platforms.review_jobs import report_command_failure
 
     comment = payload.get("comment", {})
     pr = payload.get("pullrequest", {})
@@ -355,6 +360,7 @@ async def handle_bitbucket_comment(
     names = mention_names(bot_name, bot_identity)
     body = _comment_text(comment, bot_ids, bot_identity or bot_name)
 
+    provider = pr_info = None
     try:
         token = await auth.get_token()
         provider = create_provider("bitbucket", token)
@@ -479,8 +485,20 @@ async def handle_bitbucket_comment(
             user_id=actor_id,
             on_skip=on_skip,
         )
-    except Exception:
+    except Exception as exc:
         logger.exception("Error handling Bitbucket comment on %s/%s#%d", owner, repo_name, number)
+        if pr_info is None:
+            await report_command_failure(
+                provider,
+                platform="bitbucket",
+                owner=owner,
+                repo=repo_name,
+                number=number,
+                pr_url=pr_url,
+                bot_name=bot_name,
+                command=classify_command(body, mention_names(bot_name, None)),
+                exc=exc,
+            )
 
 
 async def dispatch_bitbucket_event(

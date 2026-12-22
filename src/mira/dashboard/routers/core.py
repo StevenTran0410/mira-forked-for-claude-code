@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Dashboard core routes"""
 
 from __future__ import annotations
@@ -8,6 +9,7 @@ from datetime import UTC, datetime
 from fastapi import Request
 from fastapi.responses import StreamingResponse
 
+from mira.branding import DEFAULT_MENTION
 from mira.dashboard import api as _api
 from mira.dashboard import queries as _queries
 from mira.dashboard.api import (
@@ -29,12 +31,12 @@ def get_version() -> dict[str, str]:
     dashboard renders the version next to the logo, and uses bot_name so help
     text shows the real handle instead of a hardcoded placeholder. bot_name is
     persisted by `mira serve` (env override, else the App's auto-detected slug);
-    falls back to "miracodeai" before the server has recorded it."""
+    falls back to the default mention before the server has recorded it."""
     from mira import __version__
 
     return {
         "version": __version__,
-        "bot_name": _api._app_db.get_setting("bot_name") or "miracodeai",
+        "bot_name": _api._app_db.get_setting("bot_name") or DEFAULT_MENTION,
     }
 
 

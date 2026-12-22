@@ -1,14 +1,12 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, claude-code]
   pull_request:
-    branches: [main]
 
-# Default-deny token permissions. Each job widens what it actually needs;
-# anything else (a malicious dep in CI, a compromised action) can't push
-# commits or create releases with the default token.
+# Read-only token: no job publishes, deploys or uses a secret.
 permissions:
   contents: read
 
@@ -22,6 +20,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
@@ -43,8 +43,12 @@ jobs:
         continue-on-error: true
         run: uv run pre-commit run --all-files --hook-stage manual mypy
 
+      # Tests use fakes; no model or API key is needed.
       - name: Test
         run: uv run pytest tests/ -v --ignore=tests/evals --ignore=tests/test_integration.py
+
+      - name: Simulated end-to-end run
+        run: uv run pytest tests/test_simulation.py -m simulation -s
 
   ui:
     runs-on: ubuntu-latest
@@ -54,6 +58,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
@@ -71,12 +77,14 @@ jobs:
         run: npm run build
 
   docker:
-    # Build the unified UI+backend image and smoke-test it boots. Catches
-    # packaging issues (missing extras, broken Dockerfile, bad UI assets)
-    # before they hit a release tag.
+    # Build both images and smoke-test them. Catches
+    # packaging issues (missing extras, broken Dockerfile, bad UI assets).
+    # The images are never pushed.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Build image
         run: docker build -t mira:ci .
@@ -92,3 +100,18 @@ jobs:
 
       - name: Smoke test — UI assets bundled
         run: docker run --rm --entrypoint ls mira:ci /app/ui_dist/index.html
+
+      - name: Build the runner image
+        run: docker build -f Dockerfile.runner -t mira-runner:ci .
+
+      - name: Smoke test — Claude Code is installed in the runner
+        run: docker run --rm --network none --entrypoint claude mira-runner:ci --version
+
+      - name: Check the compose file
+        env:
+          POSTGRES_PASSWORD: ci
+          MIRA_RUNNER_SECRET: ci-only-not-a-secret
+          MIRA_GITHUB_APP_ID: "1"
+        run: |
+          cp .env.example .env
+          docker compose config --quiet

@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """The blast-radius badge is public (GitHub embeds it in READMEs), so it must
 not reveal a private repo's structure, or a private repo's name, to the
 anonymous web — while a signed-in dashboard user still sees everything."""
@@ -14,6 +15,7 @@ from fastapi import HTTPException
 from mira.dashboard import api
 from mira.dashboard.db import AppDatabase, User
 from mira.dashboard.routers import repos
+from mira.index.store import DependencyRanking
 
 
 @pytest.fixture
@@ -32,14 +34,16 @@ def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppDatabase:
 class _Store:
     """Two indexed files; core.py is called from helper.py so it ranks as core."""
 
-    def all_paths(self) -> list[str]:
-        return ["src/core.py", "src/helper.py"]
-
-    def get_summary(self, path: str) -> SimpleNamespace:
-        return SimpleNamespace(symbols=[SimpleNamespace(name="run")])
-
-    def get_call_graph(self, path: str, name: str) -> list[tuple[str, int]]:
-        return [("src/helper.py", 3)] if path == "src/core.py" else []
+    def get_dependency_rankings(self) -> list[DependencyRanking]:
+        return [
+            DependencyRanking(
+                path="src/core.py",
+                summary="",
+                referenced_symbols=["run"],
+                dependent_count=1,
+                reference_count=1,
+            )
+        ]
 
 
 class _Relationships:

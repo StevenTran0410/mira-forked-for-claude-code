@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """GitLab provider using the REST v4 API.
 
 Mirrors GitHubProvider but speaks GitLab: merge requests instead of pull
@@ -16,6 +17,7 @@ from urllib.parse import quote
 
 import httpx
 
+from mira.branding import DEFAULT_MENTION, SHORT_NAME
 from mira.exceptions import ProviderError
 from mira.models import (
     BotThreadRecord,
@@ -171,6 +173,8 @@ class GitLabProvider(BaseProvider):
             author=username if isinstance(username, str) else "",
             author_avatar_url=avatar_url if isinstance(avatar_url, str) else "",
             platform="gitlab",
+            state=str(mr.get("state") or "").lower(),
+            labels=[str(label) for label in mr.get("labels") or []],
         )
 
     async def get_repo_permission(
@@ -319,7 +323,7 @@ class GitLabProvider(BaseProvider):
     # ── posting ─────────────────────────────────────────────────────
 
     async def post_review(
-        self, pr_info: PRInfo, result: ReviewResult, bot_name: str = "miracodeai"
+        self, pr_info: PRInfo, result: ReviewResult, bot_name: str = DEFAULT_MENTION
     ) -> None:
         delivery = result.begin_delivery()
         if not result.comments:
@@ -380,7 +384,7 @@ class GitLabProvider(BaseProvider):
 
         review_body = ""
         if result.summary:
-            review_body = f"**Mira Review Summary**\n\n{result.summary}"
+            review_body = f"**{SHORT_NAME} Review Summary**\n\n{result.summary}"
         if result.key_issues:
             review_body += format_key_issues(result.key_issues)
         if review_body:

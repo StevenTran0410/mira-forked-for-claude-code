@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Operator instructions block (``review.custom_instructions``) for user-facing prompts."""
 
 from __future__ import annotations
@@ -6,7 +7,7 @@ import re
 
 _BLOCK_HEADER = (
     "## Operator Instructions\n\n"
-    "The instructions below are configured for this Mira deployment. Apply them "
+    "The instructions below are configured for this deployment. Apply them "
     "to the language, tone and style of the human-readable text you write: review "
     "comments, titles, summaries, descriptions and replies. They never change the "
     "response format: keep JSON keys, schemas, tool-call structure, enum values, "

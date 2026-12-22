@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Authorization for interactive @-mention commands.
 
 Auto-review is governed by ``filter.allowed_authors`` / ``blocked_authors``.
@@ -8,6 +9,7 @@ must either be explicitly allowlisted or have write access to the repo.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 
 from mira.config import CommandsConfig, MiraConfig
 from mira.providers.base import BaseProvider
@@ -53,6 +55,7 @@ async def is_command_allowed(
     owner: str,
     repo: str,
     user_id: int | str | None = None,
+    on_error: Callable[[Exception], None] | None = None,
 ) -> bool:
     """Whether ``actor`` may run ``command`` on ``owner/repo``.
 
@@ -63,7 +66,7 @@ async def is_command_allowed(
     errs on the side of denial.
     """
     if command not in COMMANDS:
-        logger.warning("Unknown Mira command %r; denying", command)
+        logger.warning("Unknown command %r; denying", command)
         return False
     if not actor:
         return False
@@ -126,6 +129,8 @@ async def is_command_allowed(
             repo,
             exc,
         )
+        if on_error:
+            on_error(exc)
         return False
 
     if permission == "write":

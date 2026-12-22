@@ -1,4 +1,7 @@
-.git/
+# Modified by the Mira forked for Claude Code project; see NOTICE.
+.git
+tests/
+secrets/
 .github/
 .claude/
 .vscode/

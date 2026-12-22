@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Synthesise learned rules from accumulated feedback events."""
 
 from __future__ import annotations
@@ -132,7 +133,11 @@ def synthesize_rules(store: IndexStore) -> int:
 
 
 async def synthesize_from_human_reviews(  # type: ignore[no-untyped-def]
-    store: IndexStore, llm, *, include_author_metadata: bool = True
+    store: IndexStore,
+    llm,
+    *,
+    include_author_metadata: bool = True,
+    only_pr_author: str | None = None,
 ) -> int:
     """Use an LLM to extract reviewer-style rules from human review comments.
 
@@ -144,7 +149,12 @@ async def synthesize_from_human_reviews(  # type: ignore[no-untyped-def]
     Returns the number of rules upserted.
     """
     events = store.list_feedback(limit=500)
-    human_events = [e for e in events if e.signal == "human_review"]
+    human_events = [
+        e
+        for e in events
+        if e.signal == "human_review"
+        and (only_pr_author is None or e.pr_author.casefold() == only_pr_author)
+    ]
     if len(human_events) < 2:
         return 0
 

@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """GitHub webhook: signature check, event dispatch, and GitHub-specific
 handlers (PRs, comments, installations, push indexing)."""
 
@@ -5,17 +6,20 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import logging
 import os
 import re
 import time
 from collections.abc import Callable
 from datetime import datetime
-from functools import partial
+from functools import partial, wraps
 from typing import Any, Protocol
 
 from mira.config import load_config
+from mira.dashboard.db import redact
 from mira.index.indexer import _should_index
+from mira.index.status import PUSH_INDEXABLE_STATUSES
 from mira.index.store import IndexStore, rename_repo_index
 from mira.models import PRInfo
 from mira.platforms.base_branch_policy import base_branch_is_filtered_for_repo
@@ -28,6 +32,7 @@ from mira.platforms.handlers import (
     _RESUME_KEYWORDS,
     PAUSE_LABEL,
     _open_store,
+    classify_command,
     run_pr_command,
     run_pr_merged_learning,
     run_pr_review,
@@ -41,6 +46,7 @@ from mira.platforms.mentions import (
     mention_names,
     strip_mentions,
 )
+from mira.platforms.review_jobs import publish_skip_check, report_command_failure
 from mira.platforms.webhook_skips import SkipCallback, SkipReason, noop_skip, skip_recorder
 from mira.providers import create_provider
 
@@ -48,6 +54,82 @@ logger = logging.getLogger(__name__)
 
 _PR_ACTIONS = {"opened", "synchronize", "reopened"}
 _PR_MERGE_ACTIONS = {"closed"}
+
+
+def event_key(event: str, payload: dict[str, Any]) -> str | None:
+    """Identity of the work an event asks for, shared by webhook and polling."""
+    action = payload.get("action", "")
+    repository = payload.get("repository") or {}
+    repo = repository.get("full_name") or (
+        f"{repository.get('owner', {}).get('login', '')}/{repository.get('name', '')}"
+    )
+    pr = payload.get("pull_request") or {}
+    number = pr.get("number")
+    if event == "pull_request" and number:
+        if action == "closed" and pr.get("merged"):
+            return f"merged:{repo}:{number}"
+        sha = (pr.get("head") or {}).get("sha")
+        if action in _PR_ACTIONS and sha:
+            return f"pr:{repo}:{number}:{sha}"
+    if event in ("issue_comment", "pull_request_review_comment") and action == "created":
+        comment_id = (payload.get("comment") or {}).get("id")
+        kind = "comment" if event == "issue_comment" else "review_comment"
+        return f"{kind}:{comment_id}" if comment_id else None
+    if event == "pull_request_review" and action == "submitted":
+        review_id = (payload.get("review") or {}).get("id")
+        return f"review:{review_id}" if review_id else None
+    if event == "push" and payload.get("after"):
+        return f"push:{repo}:{payload['after']}"
+    return None
+
+
+def _claim(event: str, payload: dict[str, Any]) -> bool:
+    key = event_key(event, payload)
+    if key is None:
+        return True
+    try:
+        return bool(_get_app_db().claim_event(key, event, json.dumps(payload)))
+    except Exception:
+        # A broken claim table must not drop events.
+        logger.warning("Could not claim %s", key, exc_info=True)
+        return True
+
+
+def _release(event: str, payload: dict[str, Any], *, forget: bool = False) -> None:
+    """Let a redelivery run again; `forget` also drops the stored event."""
+    try:
+        if key := event_key(event, payload):
+            db = _get_app_db()
+            db.release_events(key) if forget else db.release_event(key)
+    except Exception:
+        logger.warning("Could not release a %s claim", event, exc_info=True)
+
+
+def _tracked(event: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+    """Mark the claim done; a handler cut off by a restart leaves it open."""
+
+    def decorate(handler: Callable[..., Any]) -> Callable[..., Any]:
+        @wraps(handler)
+        async def run(payload: dict[str, Any], *args: Any, **kwargs: Any) -> None:
+            await handler(payload, *args, **kwargs)
+            try:
+                if key := event_key(event, payload):
+                    _get_app_db().finish_event(key)
+            except Exception:
+                logger.warning("Could not finish a %s claim", event, exc_info=True)
+
+        return run
+
+    return decorate
+
+
+def _job_written(owner: str, repo: str, number: int, since: float) -> bool:
+    try:
+        jobs, _ = _get_app_db().list_review_jobs(owner=owner, repo=repo, pr_number=number)
+        return any(job.created_at >= since for job in jobs)
+    except Exception:
+        logger.warning("Could not read review jobs for %s/%s#%s", owner, repo, number)
+        return False
 
 
 class TaskScheduler(Protocol):
@@ -229,6 +311,7 @@ async def _classify_bare_approval(
     return int(is_bare_approval("approved", body, comments))
 
 
+@_tracked("pull_request_review")
 async def handle_pull_request_review(
     payload: dict[str, Any],
     app_auth: GitHubAppAuth,
@@ -286,6 +369,7 @@ async def handle_pull_request_review(
         )
     except Exception:
         logger.exception("Error handling pull_request_review")
+        _release("pull_request_review", payload)
 
 
 def _record_push_commits(payload: dict[str, Any]) -> None:
@@ -440,6 +524,7 @@ async def _handle_thread_freeform_reply(
         )
     except Exception:
         logger.exception("Error handling free-form thread reply")
+        _release("pull_request_review_comment", payload)
 
 
 def verify_signature(payload_bytes: bytes, signature_header: str, secret: str) -> bool:
@@ -482,9 +567,21 @@ async def dispatch_github_event(
     if event == "pull_request" and payload.get("sender", {}).get("login", "") != f"{bot_name}[bot]":
         background_tasks.add_task(handle_pr_review_meta, payload, app_auth, bot_name)
 
+    # A closed PR may be reopened on the same commit, which must be reviewed again.
+    if event == "pull_request" and action == "closed":
+        try:
+            full_name = payload["repository"].get("full_name") or (
+                f"{payload['repository']['owner']['login']}/{payload['repository']['name']}"
+            )
+            _get_app_db().release_events(f"pr:{full_name}:{payload['pull_request']['number']}:")
+        except Exception:
+            logger.warning("Could not release the claims of a closed PR", exc_info=True)
+
     # A human submitted a review — capture responsiveness + the review event.
     if event == "pull_request_review" and action == "submitted":
         if payload.get("sender", {}).get("login", "") != f"{bot_name}[bot]":
+            if not _claim(event, payload):
+                return "duplicate"
             background_tasks.add_task(handle_pull_request_review, payload, app_auth, bot_name)
         else:
             on_skip(SkipReason.BOT)
@@ -498,6 +595,8 @@ async def dispatch_github_event(
         if payload.get("sender", {}).get("login", "") == f"{bot_name}[bot]":
             on_skip(SkipReason.BOT)
             return "ignored"
+        if not _claim(event, payload):
+            return "duplicate"
         background_tasks.add_task(handle_pr_merged, payload, app_auth, bot_name)
         return "processing"
 
@@ -508,6 +607,10 @@ async def dispatch_github_event(
             on_skip(SkipReason.BOT)
             return "ignored"
 
+        def policy_skip(reason: SkipReason) -> None:
+            on_skip(reason)
+            background_tasks.add_task(handle_policy_skip, payload, app_auth, reason)
+
         # Opt out of per-push reviews: only open/reopen auto-review, later
         # commits wait for an explicit `@bot review` comment.
         if action == "synchronize" and not cfg.review.review_on_synchronize:
@@ -516,7 +619,7 @@ async def dispatch_github_event(
                 payload.get("repository", {}).get("full_name", "?"),
                 payload.get("pull_request", {}).get("number", 0),
             )
-            on_skip(SkipReason.SYNC)
+            policy_skip(SkipReason.SYNC)
             return "ignored"
 
         owner = payload.get("repository", {}).get("owner", {}).get("login", "?")
@@ -533,7 +636,7 @@ async def dispatch_github_event(
                 number,
                 sender,
             )
-            on_skip(reason)
+            policy_skip(reason)
             return "ignored"
 
         # Destination-branch gate: a deployment can scope auto-review to
@@ -548,20 +651,22 @@ async def dispatch_github_event(
                 number,
                 base_branch,
             )
-            on_skip(SkipReason.BASE_BRANCH)
+            policy_skip(SkipReason.BASE_BRANCH)
             return "ignored"
 
         names = mention_names(bot_name, await app_auth.get_bot_identity())
         pr_body = payload.get("pull_request", {}).get("body", "") or ""
         if any(re.search(rf"@{re.escape(n)}[ \t]+ignore\b", pr_body, re.IGNORECASE) for n in names):
             logger.info("PR ignored via @%s ignore in description", bot_name)
-            on_skip(SkipReason.IGNORE)
+            policy_skip(SkipReason.IGNORE)
             return "ignored"
         pr_labels = payload.get("pull_request", {}).get("labels", [])
         if any(lbl.get("name") == PAUSE_LABEL for lbl in pr_labels):
             logger.info("PR paused via %s label", PAUSE_LABEL)
-            on_skip(SkipReason.PAUSED)
+            policy_skip(SkipReason.PAUSED)
             return "paused"
+        if not _claim(event, payload):
+            return "duplicate"
         background_tasks.add_task(handle_pull_request, payload, app_auth, bot_name, on_skip=on_skip)
         return "processing"
 
@@ -576,6 +681,8 @@ async def dispatch_github_event(
         names = mention_names(bot_name, await app_auth.get_bot_identity())
         if "pull_request" in payload.get("issue", {}) and has_mention(comment_body, names):
             cmd_word = command_after_mention(comment_body, names)
+            if not _claim(event, payload):
+                return "duplicate"
             if cmd_word in _PAUSE_KEYWORDS | _RESUME_KEYWORDS:
                 background_tasks.add_task(
                     handle_pause_resume, payload, app_auth, bot_name, cmd_word
@@ -601,6 +708,8 @@ async def dispatch_github_event(
             return "ignored"
         names = mention_names(bot_name, await app_auth.get_bot_identity())
         if has_mention(rc_body, names):
+            if not _claim(event, payload):
+                return "duplicate"
             background_tasks.add_task(handle_thread_reject, payload, app_auth, bot_name)
             return "processing"
 
@@ -634,6 +743,11 @@ async def dispatch_github_event(
                 logger.info("push to %s skipped — author %s filtered", ref, sender)
                 on_skip(reason)
                 return "ignored"
+            # The head just left may come back by a forced push, and that is new work.
+            if before := payload.get("before"):
+                _release(event, {**payload, "after": before}, forget=True)
+            if not _claim(event, payload):
+                return "duplicate"
             background_tasks.add_task(
                 handle_push_index, payload, app_auth, bot_name, on_skip=on_skip
             )
@@ -646,6 +760,27 @@ async def dispatch_github_event(
     return "ignored"
 
 
+async def handle_policy_skip(
+    payload: dict[str, Any], app_auth: GitHubAppAuth, reason: SkipReason
+) -> None:
+    """Put a policy skip on the head commit; a failure here changes nothing else."""
+    try:
+        pr = payload["pull_request"]
+        owner = payload["repository"]["owner"]["login"]
+        repo = payload["repository"]["name"]
+        number = pr["number"]
+        url = f"https://github.com/{owner}/{repo}/pull/{number}"
+        info = PRInfo("", "", "", "", url, number, owner, repo, head_sha=pr["head"]["sha"])
+        installation_id = payload.get("installation", {}).get("id", 0)
+        provider = create_provider(
+            "github", partial(app_auth.get_installation_token, installation_id)
+        )
+        await publish_skip_check(provider, info, reason.value[1])
+    except Exception as exc:
+        logger.warning("Could not publish the skip check: %s", redact(str(exc)))
+
+
+@_tracked("pull_request")
 async def handle_pull_request(
     payload: dict[str, Any],
     app_auth: GitHubAppAuth,
@@ -656,6 +791,7 @@ async def handle_pull_request(
     installation_id: int = payload.get("installation", {}).get("id", 0)
     pr_url = ""
     repo_full = ""
+    started = time.time()
     try:
         pr = payload["pull_request"]
         owner = payload["repository"]["owner"]["login"]
@@ -686,15 +822,18 @@ async def handle_pull_request(
         )
     except Exception as exc:
         logger.exception("Error handling pull_request event")
+        if not (pr_url and _job_written(owner, repo, number, started)):
+            _release("pull_request", payload)
         if pr_url:
             from mira.outbound_webhooks import REVIEW_FAILED, dispatch_event
 
             await dispatch_event(
                 REVIEW_FAILED,
-                {"repo": repo_full, "pr_url": pr_url, "number": number, "error": str(exc)},
+                {"repo": repo_full, "pr_url": pr_url, "number": number, "error": redact(str(exc))},
             )
 
 
+@_tracked("issue_comment")
 async def handle_comment(
     payload: dict[str, Any],
     app_auth: GitHubAppAuth,
@@ -703,6 +842,8 @@ async def handle_comment(
 ) -> None:
     """Handle an issue_comment event mentioning the bot."""
     installation_id: int = payload.get("installation", {}).get("id", 0)
+    provider = None
+    started = time.time()
     try:
         comment_body: str = payload["comment"]["body"]
         comment_user: str = payload["comment"]["user"]["login"]
@@ -730,10 +871,26 @@ async def handle_comment(
             user_id=payload["comment"]["user"].get("id"),
             on_skip=on_skip,
         )
-    except Exception:
+    except Exception as exc:
         logger.exception("Error handling comment event")
+        # Checked before the failure report below writes its own row.
+        if provider is None or not _job_written(owner, repo, number, started):
+            _release("issue_comment", payload)
+        if provider is not None:
+            await report_command_failure(
+                provider,
+                platform="github",
+                owner=owner,
+                repo=repo,
+                number=number,
+                pr_url=pr_url,
+                bot_name=bot_name,
+                command=classify_command(question, []),
+                exc=exc,
+            )
 
 
+@_tracked("pull_request_review_comment")
 async def handle_thread_reject(
     payload: dict[str, Any],
     app_auth: GitHubAppAuth,
@@ -880,8 +1037,10 @@ async def handle_thread_reject(
 
     except Exception:
         logger.exception("Error handling thread reject event")
+        _release("pull_request_review_comment", payload)
 
 
+@_tracked("pull_request")
 async def handle_pr_merged(
     payload: dict[str, Any],
     app_auth: GitHubAppAuth,
@@ -925,8 +1084,10 @@ async def handle_pr_merged(
         await run_pr_merged_learning(provider, pr_info, bot_name, merged_by)
     except Exception:
         logger.exception("Error handling pr_merged event on %s", pr_url)
+        _release("pull_request", payload)
 
 
+@_tracked("issue_comment")
 async def handle_pause_resume(
     payload: dict[str, Any],
     app_auth: GitHubAppAuth,
@@ -987,6 +1148,7 @@ async def handle_pause_resume(
 
     except Exception:
         logger.exception("Error handling pause/resume event")
+        _release("issue_comment", payload)
 
 
 async def _count_files_for_repos(
@@ -1204,6 +1366,7 @@ async def handle_repos_added(
         logger.exception("Error registering repos_added")
 
 
+@_tracked("push")
 async def handle_push_index(
     payload: dict[str, Any],
     app_auth: GitHubAppAuth,
@@ -1231,7 +1394,7 @@ async def handle_push_index(
         # Check repo status — only re-index repos that are already indexed
         app_db = _get_app_db()
         repo_record = app_db.get_repo(owner, repo_name)
-        if not repo_record or repo_record.status not in ("ready", "indexing"):
+        if not repo_record or repo_record.status not in PUSH_INDEXABLE_STATUSES:
             logger.debug(
                 "Push to %s/%s skipped — repo status is %s",
                 owner,
@@ -1252,11 +1415,14 @@ async def handle_push_index(
         # Files that were removed shouldn't be re-indexed
         changed_paths -= removed_paths
 
-        if not changed_paths and not removed_paths:
+        # Set by the poller when the compare API cannot list every change.
+        full = bool(payload.get("mira_full_reindex"))
+        if not changed_paths and not removed_paths and not full:
             logger.debug("Push to %s/%s had no file changes", owner, repo_name)
             on_skip(SkipReason.NO_CHANGES)
             return
 
+        extra: dict[str, Any] = {"full": True} if full else {}
         await run_incremental_index(
             owner,
             repo_name,
@@ -1264,9 +1430,11 @@ async def handle_push_index(
             list(changed_paths),
             list(removed_paths),
             default_branch,
+            **extra,
         )
     except Exception:
         logger.exception("Error handling push indexing")
+        _release("push", payload)
 
 
 def _index_is_populated(owner: str, repo: str) -> bool:
@@ -1285,33 +1453,6 @@ def _index_is_populated(owner: str, repo: str) -> bool:
         return False
 
 
-def _reconcile_repo_statuses() -> None:
-    """Heal any 'indexing' rows left over from a crashed/restarted indexing job.
-
-    If the actual IndexStore has files for a repo whose row says 'indexing',
-    promote the row to 'ready' with the real file count. If the store is
-    empty, demote to 'pending' so the user can retry from the dashboard.
-    """
-    app_db = _get_app_db()
-    for r in app_db.list_repos():
-        if r.status != "indexing":
-            continue
-        try:
-            store = IndexStore.open(r.owner, r.repo, platform=r.platform)
-            count = len(store.all_paths())
-            store.close()
-        except Exception:
-            count = 0
-        if count > 0:
-            app_db.set_repo_status(
-                r.owner, r.repo, "ready", files_indexed=count, platform=r.platform
-            )
-            logger.info("Reconciled %s/%s: indexing → ready (%d files)", r.owner, r.repo, count)
-        else:
-            app_db.set_repo_status(r.owner, r.repo, "pending", platform=r.platform)
-            logger.info("Reconciled %s/%s: indexing → pending (no files)", r.owner, r.repo)
-
-
 async def backfill_missing_indexes(
     app_auth: GitHubAppAuth,
 ) -> None:
@@ -1321,10 +1462,6 @@ async def backfill_missing_indexes(
     Indexing is user-initiated via the setup page.
     """
     try:
-        # Reconcile any stale 'indexing' rows left over from a previous run
-        # that crashed or was restarted mid-flight.
-        _reconcile_repo_statuses()
-
         installations = await app_auth.list_installations()
         logger.info("Startup: found %d installation(s)", len(installations))
 

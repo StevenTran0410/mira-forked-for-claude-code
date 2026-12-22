@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Custom exception hierarchy for Mira."""
 
 from __future__ import annotations
@@ -62,6 +63,16 @@ class LLMError(MiraError):
 
 class NonRetriableLLMError(LLMError):
     """LLM client error (4xx) that should not be retried."""
+
+
+class UsageLimitError(NonRetriableLLMError):
+    """The Claude plan or key has no allowance left until ``resets_at`` (epoch seconds)."""
+
+    def __init__(
+        self, code: str = "claude_usage_limit", *, resets_at: float, **kwargs: object
+    ) -> None:
+        super().__init__(code, **kwargs)
+        self.resets_at = resets_at
 
 
 class StructuredOutputError(LLMError):

@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """GitHub provider using PyGithub."""
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import httpx
 from github import Github, GithubException
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
+from mira.branding import DEFAULT_MENTION, SHORT_NAME
 from mira.exceptions import ProviderError
 from mira.models import (
     BotThreadRecord,
@@ -233,6 +235,13 @@ class GitHubProvider(BaseProvider):
             gh_repo = gh.get_repo(f"{owner}/{repo}")
             pr = gh_repo.get_pull(number)
             user = pr.user
+            # mergeable_state is None while GitHub is still computing; leave
+            # empty so callers treat it as unknown rather than a conflict.
+            state = getattr(pr, "mergeable_state", None)
+            state = state if isinstance(state, str) else ""
+            if pr.mergeable is False:
+                state = "dirty"
+            pr_state = getattr(pr, "state", None)
             return PRInfo(
                 title=pr.title or "",
                 description=pr.body or "",
@@ -245,6 +254,9 @@ class GitHubProvider(BaseProvider):
                 head_sha=pr.head.sha or "",
                 author=(user.login or "") if user else "",
                 author_avatar_url=(user.avatar_url or "") if user else "",
+                mergeable_state=state,
+                state=pr_state.lower() if isinstance(pr_state, str) else "",
+                labels=[label.name for label in pr.labels],
             )
 
         try:
@@ -476,7 +488,7 @@ class GitHubProvider(BaseProvider):
         self,
         pr_info: PRInfo,
         result: ReviewResult,
-        bot_name: str = "miracodeai",
+        bot_name: str = DEFAULT_MENTION,
     ) -> list[int]:
         delivery = result.begin_delivery()
         if not result.comments:
@@ -503,7 +515,7 @@ class GitHubProvider(BaseProvider):
 
         review_body = ""
         if result.summary:
-            review_body = f"**Mira Review Summary**\n\n{result.summary}"
+            review_body = f"**{SHORT_NAME} Review Summary**\n\n{result.summary}"
         if result.key_issues:
             review_body += _format_key_issues(result.key_issues)
 

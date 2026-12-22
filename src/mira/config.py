@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Configuration loading and validation for Mira."""
 
 from __future__ import annotations
@@ -257,11 +258,13 @@ class OverlapConfig(BaseModel):
 
 
 class ReviewConfig(BaseModel):
+    # "builtin": chunked prompts. "claude_code": Claude Code reads a checkout.
+    engine: Literal["builtin", "claude_code"] = "builtin"
     context_lines: int = Field(default=3, ge=0)
     # Total diff size cap. Above this, the diff is *not* truncated arbitrarily —
     # files are ranked by priority and the lowest-priority files are skipped
     # until the diff fits. Skipped files are listed in the walkthrough so the
-    # user can invoke `@miracodeai review-rest` to review them.
+    # user can invoke `@<bot> review-rest` to review them.
     max_diff_size: int = 250_000
     # Per-file size cap. A single huge file (lockfile, generated SDK, etc.)
     # gets skipped before chunking even starts.
@@ -278,7 +281,7 @@ class ReviewConfig(BaseModel):
     focus_only_on_problems: bool = False
     walkthrough: bool = True
     walkthrough_sequence_diagram: bool = True
-    # Write an AI-generated "Summary by Mira" release-notes block into the
+    # Write an AI-generated "Summary by Mira fork" release-notes block into the
     # PR/MR description body. "disable" (default) = off; "append" = add/update the
     # marked block preserving the author's description; "replace" = set the entire
     # body to the summary block. Requires review.walkthrough: true (content derives
@@ -415,6 +418,33 @@ class IndexConfig(BaseModel):
     max_file_size: int = Field(default=1024 * 1024, ge=0)
 
 
+class ClaudeConfig(BaseModel):
+    """Claude Code runner settings. Deployment-only: a reviewed repo cannot set them."""
+
+    # "subscription": the CLI uses its own login. "api_key": ANTHROPIC_API_KEY.
+    auth_mode: Literal["subscription", "api_key"] = "subscription"
+    # GitHub login of the person whose subscription the CLI is logged in with.
+    account: str = ""
+    command: str = "claude"
+    config_dir: str | None = None
+    # Empty = run the CLI in this process's container.
+    runner_url: str = ""
+    checkout_dir: str = ""
+    concurrency: int = Field(default=2, ge=1, le=16)
+    timeout_seconds: int = Field(default=900, gt=0, le=7200)
+    review_max_turns: int = Field(default=40, ge=5, le=200)
+    review_model: str = "sonnet"
+    verify_model: str = "sonnet"
+    effort: str = "medium"
+
+
+class PollingConfig(BaseModel):
+    """GitHub polling for hosts without a public webhook address."""
+
+    enabled: bool = False
+    interval_seconds: int = Field(default=60, ge=20, le=3600)
+
+
 class ProviderConfig(BaseModel):
     type: str = "github"
 
@@ -433,6 +463,8 @@ class MiraConfig(BaseModel):
     review: ReviewConfig = Field(default_factory=ReviewConfig)
     index: IndexConfig = Field(default_factory=IndexConfig)
     provider: ProviderConfig = Field(default_factory=ProviderConfig)
+    claude: ClaudeConfig = Field(default_factory=ClaudeConfig)
+    polling: PollingConfig = Field(default_factory=PollingConfig)
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
 
 
@@ -461,6 +493,15 @@ def _load_yaml(path: Path) -> dict[str, Any]:
 
 _global_defaults: dict[str, Any] = {}
 
+_CLAUDE_ENV = {
+    "MIRA_CLAUDE_AUTH": "auth_mode",
+    "MIRA_CLAUDE_CONFIG_DIR": "config_dir",
+    "MIRA_CHECKOUT_DIR": "checkout_dir",
+    "MIRA_CLAUDE_RUNNER_URL": "runner_url",
+    "MIRA_CLAUDE_ACCOUNT": "account",
+    "MIRA_CLAUDE_CONCURRENCY": "concurrency",
+}
+
 _DEPLOYMENT_ONLY_LLM_KEYS = frozenset(
     {
         "provider",
@@ -485,11 +526,14 @@ def _strip_deployment_only_settings(overlay: dict[str, Any]) -> dict[str, Any]:
     # Command authorization is deployment-controlled: a repository must not
     # be able to widen its own command allowlist.
     cleaned.pop("commands", None)
+    cleaned.pop("claude", None)
+    cleaned.pop("polling", None)
     # Free-form text injected into system prompts must come from a trusted source.
     review = cleaned.get("review")
     if isinstance(review, dict):
         cleaned_review = dict(review)
         cleaned_review.pop("custom_instructions", None)
+        cleaned_review.pop("engine", None)
         cleaned["review"] = cleaned_review
     return cleaned
 
@@ -587,6 +631,24 @@ def load_config(
         data["llm"] = {"model": env_model}
     elif env_model and "model" not in data.get("llm", {}):
         data.setdefault("llm", {})["model"] = env_model
+
+    # Claude runner settings from the environment; a config file wins.
+    env_claude = {
+        field: value for env, field in _CLAUDE_ENV.items() if (value := os.environ.get(env))
+    }
+    if env_claude:
+        data["claude"] = {**env_claude, **(data.get("claude") or {})}
+
+    env_polling = {
+        field: value
+        for env, field in (
+            ("MIRA_POLLING", "enabled"),
+            ("MIRA_POLLING_INTERVAL", "interval_seconds"),
+        )
+        if (value := os.environ.get(env))
+    }
+    if env_polling:
+        data["polling"] = {**env_polling, **(data.get("polling") or {})}
 
     try:
         return MiraConfig.model_validate(data)

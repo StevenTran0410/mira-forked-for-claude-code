@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """LLM provider package — factory entry point."""
 
 from __future__ import annotations
@@ -20,6 +21,11 @@ def create_llm(config: LLMConfig) -> LLMProviderProtocol:
         from mira.llm.codex_cli import CodexCLIProvider
 
         return CodexCLIProvider(config)
+
+    if config.provider in {"claude-cli", "claude_cli", "claude"}:
+        from mira.llm.claude_cli import ClaudeCLIProvider
+
+        return ClaudeCLIProvider(config)
 
     if config.api_style == "responses":
         from mira.llm.responses import ResponsesProvider

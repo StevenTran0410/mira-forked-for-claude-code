@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
@@ -9,7 +10,7 @@ description = "AI-powered PR reviewer with low-noise filtering"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
-authors = [{ name = "Mira Contributors", email = "support@miracode.ai" }]
+authors = [{ name = "Mira Contributors" }]
 keywords = ["ai", "code-review", "pull-request", "llm"]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -61,10 +62,11 @@ bedrock = [
 mira = "mira.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/miracodeai/mira"
-Repository = "https://github.com/miracodeai/mira"
-Issues = "https://github.com/miracodeai/mira/issues"
-Changelog = "https://github.com/miracodeai/mira/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/StevenTran0410/mira-forked-for-claude-code"
+Repository = "https://github.com/StevenTran0410/mira-forked-for-claude-code"
+Issues = "https://github.com/StevenTran0410/mira-forked-for-claude-code/issues"
+Changelog = "https://github.com/StevenTran0410/mira-forked-for-claude-code/blob/main/CHANGELOG.md"
+Upstream = "https://github.com/miracodeai/mira"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mira"]
@@ -75,8 +77,9 @@ asyncio_mode = "auto"
 markers = [
     "eval: regression suite that hits real GitHub + LLM APIs (skipped by default; opt-in with `-m eval`)",
     "benchmark: noisy, threshold-based quality evals (e.g. the F1 scorecard) — tracked, not a release gate. Run with `-m benchmark`.",
+    "simulation: end-to-end run of the server and runner against fakes, a few minutes (opt-in with `-m simulation`)",
 ]
-addopts = "-m 'not eval and not benchmark'"
+addopts = "-m 'not eval and not benchmark and not simulation'"
 
 [tool.ruff]
 target-version = "py311"

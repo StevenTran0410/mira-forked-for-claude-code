@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """LLM-based file summarization pipeline for building the codebase index."""
 
 from __future__ import annotations
@@ -10,13 +11,14 @@ import os
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, nullcontext
 from fnmatch import fnmatch
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from jinja2 import Environment, FileSystemLoader
 
 from mira.config import MiraConfig, load_config
 from mira.core.file_types import is_indexable_path, language_from_path
+from mira.exceptions import UsageLimitError
 from mira.index.manifests import is_manifest, parse_manifest
 from mira.index.store import (
     DirectorySummary,
@@ -29,7 +31,7 @@ from mira.index.store import (
 )
 from mira.llm import create_llm
 from mira.llm.utils import strip_think_blocks
-from mira.platforms.fetch import RepoFetcher, make_fetcher
+from mira.platforms.fetch import ArchiveContents, RepoFetcher, make_fetcher
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +117,12 @@ _LARGE_FILE_BYTES = 5000
 # whole repo. Stored as no-summary entries so they still count for the
 # file index and any deterministic features (manifest parsing, etc.).
 _TRIVIAL_FILE_BYTES = 600
+
+
+def _named(paths: list[str]) -> str:
+    """Up to three paths, so the stored reason says what is wrong."""
+    more = f" and {len(paths) - 3} more" if len(paths) > 3 else ""
+    return ", ".join(sorted(paths)[:3]) + more
 
 
 def _build_batches(file_pairs: list[tuple[str, str]]) -> list[list[tuple[str, str]]]:
@@ -305,12 +313,30 @@ def _build_file_summary(path: str, content: str, file_data: dict[str, Any]) -> F
 
 def _indexing_temperature_kwargs(llm: Any) -> dict[str, Any]:
     config = llm.config
-    if config.provider in {"bedrock", "codex-cli", "codex_cli", "codex"}:
-        # Bedrock uses the established 0.0 for summaries. Codex CLI manages sampling itself.
+    cli_providers = {"codex-cli", "codex_cli", "codex", "claude-cli", "claude_cli", "claude"}
+    if config.provider == "bedrock" or config.provider in cli_providers:
+        # Bedrock uses the established 0.0 for summaries. The CLIs manage sampling themselves.
         return {"temperature": 0.0}
     if config.indexing_temperature == "omit":
         return {"omit_temperature": True}
     return {"temperature": config.indexing_temperature}
+
+
+def _raise_if_usage_limited(llm: Any) -> None:
+    limit = getattr(llm, "usage_limit", None)
+    if isinstance(limit, UsageLimitError):
+        raise limit
+
+
+async def _complete(llm: Any, messages: list[dict[str, str]], **kwargs: Any) -> str:
+    # No new call once the limit is known, including batches already queued.
+    _raise_if_usage_limited(llm)
+    try:
+        raw: str = await llm.complete(messages, **kwargs)
+    except UsageLimitError as exc:
+        llm.usage_limit = exc
+        raise
+    return raw
 
 
 async def _summarize_batch(
@@ -342,12 +368,15 @@ async def _summarize_batch(
             from mira.llm.registry import max_output_tokens
 
             cap = min(max_output_tokens(llm.config.model, default=16384), 32768)
-            raw = await llm.complete(
+            raw = await _complete(
+                llm,
                 messages,
                 json_mode=True,
                 **_indexing_temperature_kwargs(llm),
                 max_tokens=cap,
             )
+        except UsageLimitError:
+            raise
         except Exception as exc:
             logger.warning("LLM summarization failed for batch of %d files: %s", len(files), exc)
             return []
@@ -378,7 +407,7 @@ def _complete_index_run(store: IndexStore, run: IndexRun) -> Iterator[None]:
         with store.index_write(run):
             pass
         if run.needs_reconciliation and not isinstance(
-            exc, (IndexingCancelled, IndexingRecoveryPending)
+            exc, (IndexingCancelled, IndexingRecoveryPending, UsageLimitError)
         ):
             raise IndexingRecoveryPending(f"Index reconciliation incomplete: {exc}") from exc
         raise
@@ -507,33 +536,31 @@ async def _index_repo(
         max_file_size=max_file_size,
         indexable_paths=indexable_set,
     )
-    contents = [tarball.get(p) if tarball is not None else None for p in indexable]
-    if tarball is None:
-        logger.info("Tarball unavailable, falling back to per-file fetch")
-    if tarball is None or run.needs_reconciliation:
-        # A missing archive entry can be a fetch failure or a deliberate
-        # size cap. Retry omissions before a recovery clears pending.
-        missing = [i for i, content in enumerate(contents) if content is None]
-        fetch_tasks = [
+    contents = [tarball.get(path) if tarball is not None else None for path in indexable]
+    excluded = set(tarball.excluded_paths) if isinstance(tarball, ArchiveContents) else set()
+    # An absent archive entry is not proof of a deliberate exclusion.
+    missing_positions = [
+        i for i, content in enumerate(contents) if content is None and indexable[i] not in excluded
+    ]
+    fetched = await asyncio.gather(
+        *(
             fetcher.file_content(owner, repo, indexable[i], branch, semaphore=fetch_sem)
-            for i in missing
-        ]
-        for i, content in zip(missing, await asyncio.gather(*fetch_tasks), strict=True):
-            contents[i] = content
-
-    if run.needs_reconciliation and any(content is None for content in contents):
-        raise IndexingRecoveryPending("Could not read every file needed to reconcile the index")
+            for i in missing_positions
+        )
+    )
+    for i, content in zip(missing_positions, fetched, strict=True):
+        contents[i] = content
+    unreadable = [indexable[i] for i in missing_positions if contents[i] is None]
 
     # Filter out failed fetches and compute hashes for staleness check
     file_pairs: list[tuple[str, str]] = []
     trivial_pairs: list[tuple[str, str]] = []
-    skipped_large = 0
     for path, content in zip(indexable, contents, strict=False):
         if content is None:
             continue
         # Catches the per-file fetch path, which the tarball cap doesn't cover.
         if max_file_size and len(content.encode("utf-8")) > max_file_size:
-            skipped_large += 1
+            excluded.add(path)
             continue
         if not (full or reset):
             existing = store.get_summary(path)
@@ -548,18 +575,22 @@ async def _index_repo(
             file_pairs.append((path, content))
 
     logger.info(
-        "Indexing %d files (%d trivial / skipped %d unchanged / %d over size limit)",
+        "Indexing %d files (%d trivial / %d unreadable / %d intentionally excluded)",
         len(file_pairs) + len(trivial_pairs),
         len(trivial_pairs),
-        len(indexable) - len(file_pairs) - len(trivial_pairs) - skipped_large,
-        skipped_large,
+        len(unreadable),
+        len(excluded),
     )
 
     with store.index_write(run):
         # Clean up deleted files
         existing_paths = store.all_paths()
         tree_set = set(tree_paths)
-        deleted = existing_paths if reset else existing_paths - tree_set
+        deleted = existing_paths - tree_set
+        if reset:
+            # A failed rebuild should not erase the previous summary for an
+            # eligible file. Replace it only when fresh input succeeds.
+            deleted |= (existing_paths - indexable_set) | (existing_paths & excluded)
         if deleted:
             store.remove_paths(list(deleted))
             logger.info("Removed %d deleted files from index", len(deleted))
@@ -611,6 +642,9 @@ async def _index_repo(
                 raise IndexingCancelled(indexed_count)
             try:
                 results = await fut
+            except UsageLimitError:
+                # Let calls already in flight finish so their results are stored.
+                continue
             except Exception as exc:
                 # Skip a failed batch and keep going — one bad batch shouldn't
                 # abort the repo (and aborting leaves the other tasks burning tokens).
@@ -634,8 +668,13 @@ async def _index_repo(
                 task.cancel()
         await asyncio.gather(*summary_tasks, return_exceptions=True)
 
-    if run.needs_reconciliation and any(path not in summarized for path, _ in file_pairs):
-        raise IndexingRecoveryPending("Missing file summaries during index reconciliation")
+    _raise_if_usage_limited(llm)
+
+    missing = unreadable + [path for path, _ in file_pairs if path not in summarized]
+    if missing:
+        raise IndexingRecoveryPending(
+            f"Missing content or summaries for {len(missing)} eligible files: {_named(missing)}"
+        )
 
     if cancel_check and cancel_check():
         logger.info(
@@ -661,12 +700,10 @@ async def _index_repo(
             cached_contents=tarball,
             run=run,
         )
-    except IndexingSuperseded:
+    except (IndexingSuperseded, IndexingRecoveryPending):
         raise
     except Exception as exc:
-        if run.needs_reconciliation:
-            raise
-        logger.warning("Manifest indexing failed for %s/%s: %s", owner, repo, exc)
+        raise IndexingRecoveryPending("Could not finish full manifest indexing") from exc
 
     # ── Conventions pass (no LLM calls — pure file reads) ──
     # Pull CONTRIBUTING.md / AGENTS.md / STYLE.md from the tarball cache and
@@ -685,14 +722,16 @@ async def _index_repo(
             run=run,
             platform=platform,
         )
-    except IndexingSuperseded:
+    except (IndexingSuperseded, IndexingRecoveryPending):
         raise
     except Exception as exc:
-        if run.needs_reconciliation:
-            raise
-        logger.warning("Conventions indexing failed for %s/%s: %s", owner, repo, exc)
+        raise IndexingRecoveryPending("Could not finish full conventions indexing") from exc
 
-    await _summarize_directories(store, llm, llm_sem, run)
+    missing_dirs = await _summarize_directories(store, llm, llm_sem, run)
+    if missing_dirs:
+        raise IndexingRecoveryPending(
+            f"Missing summaries for {len(missing_dirs)} directories: {_named(missing_dirs)}"
+        )
 
     logger.info("Indexing complete: %d files indexed for %s/%s", indexed_count, owner, repo)
     return indexed_count
@@ -715,14 +754,14 @@ async def _read_paths(
     file", so those paths are fetched instead of being read as blank.
     """
     cached = cached_contents or {}
-    missing = [p for p in paths if not cached.get(p)]
+    missing = [p for p in paths if p not in cached]
     fetched: dict[str, str | None] = {}
     if missing:
         results = await asyncio.gather(
             *(fetcher.file_content(owner, repo, p, branch, semaphore=fetch_sem) for p in missing)
         )
         fetched = dict(zip(missing, results, strict=False))
-    return {p: cached.get(p) or fetched.get(p) for p in paths}
+    return {p: cached[p] if p in cached else fetched.get(p) for p in paths}
 
 
 async def _index_conventions(
@@ -753,32 +792,27 @@ async def _index_conventions(
     resolved = await _read_paths(
         owner, repo, fetcher, branch, candidates, fetch_sem, cached_contents
     )
-    if run.needs_reconciliation and any(content is None for content in resolved.values()):
-        raise IndexingRecoveryPending("Could not read every conventions file during reconciliation")
+    if unread := [p for p, content in resolved.items() if content is None]:
+        raise IndexingRecoveryPending(
+            f"Could not read every conventions file during full indexing: {_named(unread)}"
+        )
     file_contents = {p: (c or "") for p, c in resolved.items()}
 
     extracted = extract_conventions(file_contents)
     if not extracted:
         return
 
-    try:
-        from mira.dashboard.api import _app_db
+    from mira.dashboard.api import _app_db
 
-        with store.index_write(run):
-            _app_db.set_repo_conventions(owner, repo, extracted, platform=platform)
-        logger.info(
-            "Extracted %d-char conventions block for %s/%s from %s",
-            len(extracted),
-            owner,
-            repo,
-            ", ".join(p for p, c in file_contents.items() if c),
-        )
-    except IndexingSuperseded:
-        raise
-    except Exception as exc:
-        if run.needs_reconciliation:
-            raise
-        logger.warning("Failed to persist conventions for %s/%s: %s", owner, repo, exc)
+    with store.index_write(run):
+        _app_db.set_repo_conventions(owner, repo, extracted, platform=platform)
+    logger.info(
+        "Extracted %d-char conventions block for %s/%s from %s",
+        len(extracted),
+        owner,
+        repo,
+        ", ".join(p for p, c in file_contents.items() if c),
+    )
 
 
 def _store_manifest_file(store: IndexStore, path: str, content: str) -> int:
@@ -826,8 +860,6 @@ async def _index_manifests(
     )
     total_packages = 0
     live = {path for path in manifest_paths if resolved[path] is not None}
-    if run.needs_reconciliation and len(live) != len(manifest_paths):
-        raise IndexingRecoveryPending("Could not read every manifest during reconciliation")
     with store.index_write(run):
         for path in manifest_paths:
             content = resolved[path]
@@ -835,6 +867,11 @@ async def _index_manifests(
                 total_packages += _store_manifest_file(store, path, content)
         # A failed fetch is not evidence that the manifest disappeared.
         store.clear_manifest_packages_for_missing_files(set(manifest_paths))
+
+    if unread := [p for p in manifest_paths if p not in live]:
+        raise IndexingRecoveryPending(
+            f"Could not read every manifest during full indexing: {_named(unread)}"
+        )
 
     if total_packages:
         logger.info(
@@ -848,8 +885,8 @@ async def _index_manifests(
 
 async def _summarize_directories(
     store: IndexStore, llm: Any, semaphore: asyncio.Semaphore, run: IndexRun
-) -> None:
-    """Generate directory summaries from file summaries.
+) -> list[str]:
+    """Generate directory summaries; return those that could not be generated.
 
     Batched into chunks of ~15 directories per LLM call. Each directory was
     previously its own ~200-token round trip — at ~500ms of fixed network
@@ -859,13 +896,13 @@ async def _summarize_directories(
     all_paths = store.all_paths()
     dirs: dict[str, list[str]] = {}
     for path in all_paths:
-        parent = str(Path(path).parent)
+        parent = str(PurePosixPath(path).parent)
         if parent == ".":
             parent = ""
         dirs.setdefault(parent, []).append(path)
 
     if not dirs:
-        return
+        return []
 
     logger.info("Generating summaries for %d directories (batched)", len(dirs))
 
@@ -884,12 +921,12 @@ async def _summarize_directories(
         enriched.append((dir_path, len(file_paths), file_summaries))
 
     if not enriched:
-        return
+        return []
 
     chunk_size = 15
     chunks = [enriched[i : i + chunk_size] for i in range(0, len(enriched), chunk_size)]
 
-    async def _process_chunk(chunk: list[tuple[str, int, list[str]]]) -> None:
+    async def _process_chunk(chunk: list[tuple[str, int, list[str]]]) -> list[str]:
         sections: list[str] = []
         for dir_path, file_count, summaries in chunk:
             display = dir_path or "(root)"
@@ -907,34 +944,32 @@ async def _summarize_directories(
         ]
         async with semaphore:
             try:
-                raw = await llm.complete(
+                raw = await _complete(
+                    llm,
                     messages,
                     json_mode=True,
                     **_indexing_temperature_kwargs(llm),
                     max_tokens=4096,
                 )
                 data = json.loads(strip_think_blocks(_strip_code_fences(raw)))
+                entries = data.get("directories") or []
             except Exception as exc:
-                if run.needs_reconciliation:
-                    raise
                 logger.warning("Directory batch summary failed: %s", exc)
-                return
+                return [path or "(root)" for path, _, _ in chunk]
 
         # Map returned summaries back to dir paths. Use "(root)" → "" so the
         # store key matches what other queries use.
         by_path: dict[str, str] = {}
-        for entry in data.get("directories") or []:
+        for entry in entries:
             if not isinstance(entry, dict):
                 continue
-            p = str(entry.get("path", "")).strip()
+            p = str(entry.get("path", "")).strip().rstrip("/")
             if p == "(root)":
                 p = ""
             s = str(entry.get("summary", "")).strip()
             if s:
                 by_path[p] = s
 
-        if run.needs_reconciliation and any(path not in by_path for path, _, _ in chunk):
-            raise IndexingRecoveryPending("Missing directory summaries during reconciliation")
         with store.index_write(run):
             for dir_path, file_count, _summaries in chunk:
                 summary_text = by_path.get(dir_path)
@@ -946,15 +981,18 @@ async def _summarize_directories(
                             file_count=file_count,
                         )
                     )
+        return [path or "(root)" for path, _, _ in chunk if path not in by_path]
 
     tasks = [asyncio.create_task(_process_chunk(chunk)) for chunk in chunks]
     try:
-        await asyncio.gather(*tasks)
+        missing = [path for chunk in await asyncio.gather(*tasks) for path in chunk]
     finally:
         for task in tasks:
             if not task.done():
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+    _raise_if_usage_limited(llm)
+    return missing
 
 
 async def _refresh_manifests_incremental(
@@ -966,29 +1004,29 @@ async def _refresh_manifests_incremental(
     changed_paths: list[str] | None,
     removed_paths: list[str] | None,
     run: IndexRun,
-) -> tuple[int, int]:
+) -> tuple[int, list[str]]:
     """Refresh package rows for manifests touched by a push.
 
-    Returns the number of manifest files updated or cleared, and the number
-    of changed manifests that could not be read. An unread manifest leaves
+    Returns the number of manifest files updated or cleared, and the changed
+    manifests that could not be read. An unread manifest leaves
     the package inventory stale, so the caller must keep the run pending.
     """
     changed = [p for p in changed_paths or [] if is_manifest(p)]
     removed = [p for p in removed_paths or [] if is_manifest(p)]
     if not changed and not removed:
-        return 0, 0
+        return 0, []
     fetch_sem = asyncio.Semaphore(_FILE_FETCH_SEMAPHORE)
     contents = await asyncio.gather(
         *(fetcher.file_content(owner, repo, p, branch, semaphore=fetch_sem) for p in changed)
     )
     touched = len(removed)
-    unreadable = 0
+    unreadable: list[str] = []
     with store.index_write(run):
         for path in removed:
             store.replace_manifest_packages(path, [])
         for path, content in zip(changed, contents, strict=False):
             if content is None:
-                unreadable += 1
+                unreadable.append(path)
                 continue
             _store_manifest_file(store, path, content)
             touched += 1
@@ -1040,7 +1078,7 @@ async def index_diff(
                 )
                 poll = True
             else:
-                count, poll, missing_count = await _index_diff(
+                count, poll, missing = await _index_diff(
                     owner,
                     repo,
                     config,
@@ -1052,12 +1090,13 @@ async def index_diff(
                     changed_paths,
                     None if changes_only else removed_paths,
                 )
-                if missing_count and not changes_only:
+                if missing and not changes_only:
                     # Manifest writes are independent of file summaries and already committed.
                     if poll:
                         _queue_vulnerability_scan(owner, repo)
                     raise IndexingRecoveryPending(
-                        f"Missing content or summaries for {missing_count} changed files"
+                        f"Missing content or summaries for {len(missing)} changed files "
+                        f"or directories: {_named(missing)}"
                     )
         if poll:
             _queue_vulnerability_scan(owner, repo)
@@ -1078,7 +1117,7 @@ async def _index_diff(
     run: IndexRun,
     changed_paths: list[str] | None,
     removed_paths: list[str] | None,
-) -> tuple[int, bool, int]:
+) -> tuple[int, bool, list[str]]:
     # Remove deleted files
     if removed_paths:
         with store.index_write(run):
@@ -1088,7 +1127,7 @@ async def _index_diff(
     # Manifests/lockfiles are excluded from code indexing but feed the package
     # inventory — a dependency-bump push usually touches nothing else (#157).
     touched = 0
-    manifests_missing = 0
+    manifests_missing: list[str] = []
     try:
         touched, manifests_missing = await _refresh_manifests_incremental(
             owner, repo, fetcher, branch, store, changed_paths, removed_paths, run
@@ -1098,9 +1137,9 @@ async def _index_diff(
     except Exception as exc:
         logger.warning("Manifest refresh failed for %s/%s: %s", owner, repo, exc)
         # Nothing tells us which manifests were stored, so reconcile them all.
-        manifests_missing = sum(
-            1 for p in [*(changed_paths or []), *(removed_paths or [])] if is_manifest(p)
-        )
+        manifests_missing = [
+            p for p in [*(changed_paths or []), *(removed_paths or [])] if is_manifest(p)
+        ]
 
     # Filter to indexable files
     to_index = [p for p in changed_paths or [] if _should_index(p, config.filter.exclude_patterns)]
@@ -1134,10 +1173,14 @@ async def _index_diff(
         batches = _build_batches(file_pairs)
         # Run batches concurrently — the inner semaphore caps real parallelism.
         all_results = await asyncio.gather(
-            *(_summarize_batch(batch, llm, llm_sem) for batch in batches)
+            *(_summarize_batch(batch, llm, llm_sem) for batch in batches),
+            return_exceptions=True,
         )
         for results in all_results:
-            if results:
+            if isinstance(results, BaseException):
+                if not isinstance(results, UsageLimitError):
+                    raise results
+            elif results:
                 with store.index_write(run):
                     for path, content, data in results:
                         summary = _build_file_summary(path, content, data)
@@ -1145,18 +1188,23 @@ async def _index_diff(
                 indexed_count += len(results)
                 summarized.update(path for path, _, _ in results)
 
+    _raise_if_usage_limited(llm)
+
     # Re-generate directory summaries for affected parent dirs
+    missing_dirs: list[str] = []
     affected_dirs: set[str] = set()
     for path in changed_paths or []:
-        parent = str(Path(path).parent)
+        parent = str(PurePosixPath(path).parent)
         affected_dirs.add("" if parent == "." else parent)
     if removed_paths:
         for path in removed_paths:
-            parent = str(Path(path).parent)
+            parent = str(PurePosixPath(path).parent)
             affected_dirs.add("" if parent == "." else parent)
     if affected_dirs:
         logger.info("Re-generating summaries for %d affected directories", len(affected_dirs))
-        await _summarize_directories_selective(store, llm, llm_sem, affected_dirs, run)
+        missing_dirs = await _summarize_directories_selective(
+            store, llm, llm_sem, affected_dirs, run
+        )
 
     logger.info(
         "Incremental index: %d files re-indexed for %s/%s",
@@ -1164,8 +1212,8 @@ async def _index_diff(
         owner,
         repo,
     )
-    missing = {path for path, _ in file_pairs} - summarized
-    return indexed_count, bool(touched), len(missing | unreadable) + manifests_missing
+    missing = ({path for path, _ in file_pairs} - summarized) | unreadable
+    return indexed_count, bool(touched), [*missing, *manifests_missing, *missing_dirs]
 
 
 async def _summarize_directories_selective(
@@ -1174,17 +1222,14 @@ async def _summarize_directories_selective(
     semaphore: asyncio.Semaphore,
     target_dirs: set[str],
     run: IndexRun,
-) -> None:
-    """Re-generate directory summaries only for the specified directories."""
+) -> list[str]:
+    """Re-generate the given directory summaries; return those that failed."""
     all_paths = store.all_paths()
+    failed: list[str] = []
 
     for dir_path in sorted(target_dirs):
         # Collect files in this directory
-        file_paths = [
-            p
-            for p in all_paths
-            if (str(Path(p).parent) == dir_path) or (dir_path == "" and str(Path(p).parent) == ".")
-        ]
+        file_paths = [p for p in all_paths if str(PurePosixPath(p).parent) == (dir_path or ".")]
         if not file_paths:
             continue
 
@@ -1212,15 +1257,20 @@ async def _summarize_directories_selective(
 
         async with semaphore:
             try:
-                raw = await llm.complete(
-                    messages, json_mode=True, **_indexing_temperature_kwargs(llm)
+                raw = await _complete(
+                    llm, messages, json_mode=True, **_indexing_temperature_kwargs(llm)
                 )
                 data = json.loads(strip_think_blocks(_strip_code_fences(raw)))
                 summary_text = data.get("summary", "")
+            except UsageLimitError:
+                raise
             except Exception as exc:
                 logger.warning("Directory summary failed for %s: %s", display_path, exc)
+                failed.append(display_path)
                 continue
-        if summary_text:
+        if not summary_text:
+            failed.append(display_path)
+        else:
             with store.index_write(run):
                 store.upsert_directory(
                     DirectorySummary(
@@ -1229,3 +1279,5 @@ async def _summarize_directories_selective(
                         file_count=len(file_paths),
                     )
                 )
+    _raise_if_usage_limited(llm)
+    return failed

@@ -1,3 +1,5 @@
+// Modified by the Mira forked for Claude Code project; see NOTICE.
+import { SHORT_NAME } from "@/lib/branding"
 import {
   ArrowLeft,
   BookOpen,
@@ -24,6 +26,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
+import { ReviewEngineCard } from "@/components/dashboard/review-engine-card"
 import { DependenciesTable } from "@/components/dashboard/dependencies-table"
 import { api, type BaseBranchPolicy, type ReviewContextModel } from "@/lib/api"
 import { useAuth } from "@/lib/auth-context"
@@ -71,18 +74,15 @@ function RepoDetailPageContent({
 }) {
   const { data, loading, error } = useAsync(
     () => api.getRepo(owner, repo),
-    [owner, repo],
+    [owner, repo]
   )
   const { data: packages } = useAsync(
     () => api.getPackages(owner, repo),
-    [owner, repo],
+    [owner, repo]
   )
   const { data: vulns } = useAsync(
-    () =>
-      api
-        .getRepoVulnerabilities(owner, repo)
-        .catch(() => [] as never),
-    [owner, repo],
+    () => api.getRepoVulnerabilities(owner, repo).catch(() => [] as never),
+    [owner, repo]
   )
   const [contextEntries, setContextEntries] = useState<ReviewContextModel[]>([])
   const [contextLoaded, setContextLoaded] = useState(false)
@@ -111,17 +111,17 @@ function RepoDetailPageContent({
         repo,
         editingCtx.id,
         editingCtx.title,
-        editingCtx.content,
+        editingCtx.content
       )
       setContextEntries((prev) =>
-        prev.map((e) => (e.id === updated.id ? updated : e)),
+        prev.map((e) => (e.id === updated.id ? updated : e))
       )
     } else {
       const created = await api.createContext(
         owner,
         repo,
         editingCtx.title,
-        editingCtx.content,
+        editingCtx.content
       )
       setContextEntries((prev) => [...prev, created])
     }
@@ -198,7 +198,12 @@ function RepoDetailPageContent({
               .map((b) => b.trim())
               .filter(Boolean)
           : []
-      const saved = await api.saveBranchPolicy(owner, repo, policy.mode, branches)
+      const saved = await api.saveBranchPolicy(
+        owner,
+        repo,
+        policy.mode,
+        branches
+      )
       if (currentRepoRef.current !== savedFor) return
       setPolicy(saved)
       setPolicyBranchesDraft(saved.branches.join(", "))
@@ -229,7 +234,7 @@ function RepoDetailPageContent({
           setIndexStatus(
             job.files_done > 0
               ? `Indexing... ${job.files_done} files processed`
-              : "Indexing...",
+              : "Indexing..."
           )
         } else if (job && job.status === "completed") {
           setIndexStatus(`Done — ${job.files_done} files indexed`)
@@ -243,7 +248,9 @@ function RepoDetailPageContent({
           setIndexing(false)
           setCancelling(false)
         } else if (job && job.status === "cancelled") {
-          setIndexStatus(`Cancelled — ${job.files_done} files indexed before stopping`)
+          setIndexStatus(
+            `Cancelled — ${job.files_done} files indexed before stopping`
+          )
           setIndexing(false)
           setCancelling(false)
         }
@@ -264,7 +271,9 @@ function RepoDetailPageContent({
     if (!owner || !repo) return
     setIndexing(true)
     setCancelling(false)
-    setIndexStatus(full ? "Starting full re-index..." : "Starting index update...")
+    setIndexStatus(
+      full ? "Starting full re-index..." : "Starting index update..."
+    )
     try {
       await api.triggerIndex(owner, repo, full)
     } catch {
@@ -296,22 +305,22 @@ function RepoDetailPageContent({
   return (
     <div className="space-y-6 p-6">
       {/* Header */}
-      <div className="flex items-start justify-between">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
           <Link
             to="/repos"
             className="mb-2 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
           >
             <ArrowLeft className="h-3 w-3" /> Back
           </Link>
-          <h1 className="text-2xl font-semibold tracking-tight">
+          <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">
             {data.owner}/{data.repo}
           </h1>
           <p className="mt-1 text-xs text-muted-foreground">
             {formatRelativeTime(data.last_indexed)}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2" hidden={!user?.is_admin}>
           {indexing ? (
             <Button
               size="sm"
@@ -348,6 +357,22 @@ function RepoDetailPageContent({
           )}
         </div>
       </div>
+
+      {data.index_status === "incomplete" && !indexing && (
+        <div
+          role="alert"
+          className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm"
+        >
+          <p className="font-medium">
+            Index incomplete. Update the index to resume.
+          </p>
+          {data.index_error && (
+            <p className="text-xs wrap-anywhere text-muted-foreground">
+              {data.index_error}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Indexing status */}
       {indexStatus && (
@@ -399,7 +424,7 @@ function RepoDetailPageContent({
 
       {/* Tabs */}
       <Tabs defaultValue="files">
-        <TabsList>
+        <TabsList className="max-w-full justify-start overflow-x-auto overflow-y-hidden">
           <TabsTrigger value="files">Files</TabsTrigger>
           <TabsTrigger value="context">Review Context</TabsTrigger>
           <TabsTrigger value="policy">Review Policy</TabsTrigger>
@@ -431,14 +456,14 @@ function RepoDetailPageContent({
                       </AvatarFallback>
                     </Avatar>
                     <div className="ml-4 min-w-0 flex-1 space-y-1">
-                      <p className="text-sm font-medium leading-none">
+                      <p className="text-sm leading-tight font-medium wrap-anywhere">
                         {f.path}
                       </p>
                       <p className="text-sm text-muted-foreground">
                         {f.summary}
                       </p>
                     </div>
-                    <div className="ml-4 whitespace-nowrap text-sm text-muted-foreground tabular-nums">
+                    <div className="ml-4 text-sm whitespace-nowrap text-muted-foreground tabular-nums">
                       {f.loc ?? 0} lines
                     </div>
                   </div>
@@ -461,8 +486,8 @@ function RepoDetailPageContent({
                     </Badge>
                   </div>
                   <CardDescription>
-                    Docs, guidelines, and API contracts injected into PR
-                    reviews for this repo
+                    Docs, guidelines, and API contracts injected into PR reviews
+                    for this repo
                   </CardDescription>
                 </div>
                 {canEditContext && (
@@ -521,10 +546,10 @@ function RepoDetailPageContent({
                         </AvatarFallback>
                       </Avatar>
                       <div className="ml-4 min-w-0 flex-1 space-y-1">
-                        <p className="text-sm font-medium leading-none">
+                        <p className="text-sm leading-none font-medium">
                           {entry.title}
                         </p>
-                        <pre className="whitespace-pre-wrap text-sm text-muted-foreground">
+                        <pre className="text-sm whitespace-pre-wrap text-muted-foreground">
                           {entry.content.slice(0, 200)}
                           {entry.content.length > 200 && "..."}
                         </pre>
@@ -560,8 +585,8 @@ function RepoDetailPageContent({
                 </div>
               ) : !editingCtx ? (
                 <p className="text-sm text-muted-foreground">
-                  No context yet. Add architecture docs or coding guidelines
-                  to improve review quality on this repo.
+                  No context yet. Add architecture docs or coding guidelines to
+                  improve review quality on this repo.
                 </p>
               ) : null}
             </CardContent>
@@ -569,15 +594,20 @@ function RepoDetailPageContent({
         </TabsContent>
 
         {/* Review Policy — auto-review destination-branch gate for this repo */}
-        <TabsContent value="policy">
+        <TabsContent value="policy" className="space-y-4">
+          <ReviewEngineCard
+            key={`${owner}/${repo}`}
+            owner={owner}
+            repo={repo}
+          />
           <Card>
             <CardHeader>
               <CardTitle>Review Policy</CardTitle>
               <CardDescription>
                 Which pull requests get an automatic review. This only gates
                 automatic reviews — manual{" "}
-                <code className="text-xs">@bot review</code> commands,
-                indexing, and merged-PR learning are unaffected.
+                <code className="text-xs">@bot review</code> commands, indexing,
+                and merged-PR learning are unaffected.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -591,7 +621,7 @@ function RepoDetailPageContent({
                   <p className="text-sm text-muted-foreground">Loading…</p>
                 )
               ) : (
-                <>
+                <fieldset disabled={!canEditContext} className="space-y-4">
                   <div className="space-y-2">
                     <label className="flex items-center gap-2 text-sm font-medium">
                       <input
@@ -609,7 +639,9 @@ function RepoDetailPageContent({
                         filter.allowed_base_branch_overrides
                       </code>{" "}
                       entry if one exists, otherwise the instance-wide{" "}
-                      <code className="text-xs">filter.allowed_base_branches</code>{" "}
+                      <code className="text-xs">
+                        filter.allowed_base_branches
+                      </code>{" "}
                       setting. If neither is configured, every branch is
                       auto-reviewed.
                     </p>
@@ -627,7 +659,7 @@ function RepoDetailPageContent({
                     </label>
                     <Input
                       className="ml-6 max-w-md font-mono text-sm"
-                      placeholder='e.g. main, dev*, release/*'
+                      placeholder="e.g. main, dev*, release/*"
                       value={policyBranchesDraft}
                       onChange={(e) => setPolicyBranchesDraft(e.target.value)}
                       disabled={policy.mode !== "override"}
@@ -655,11 +687,14 @@ function RepoDetailPageContent({
                       Disable automatic reviews
                     </label>
                     <p className="pl-6 text-xs text-muted-foreground">
-                      No automatic reviews for any branch of this repo.
-                      Manual comments still work.
+                      No automatic reviews for any branch of this repo. Manual
+                      comments still work.
                     </p>
                   </div>
-                  <div className="flex items-center gap-3 pt-2">
+                  <div
+                    className="flex items-center gap-3 pt-2"
+                    hidden={!canEditContext}
+                  >
                     <Button
                       size="sm"
                       onClick={savePolicy}
@@ -671,13 +706,15 @@ function RepoDetailPageContent({
                       Save policy
                     </Button>
                     {policySaved && (
-                      <span className="text-xs text-muted-foreground">Saved</span>
+                      <span className="text-xs text-muted-foreground">
+                        Saved
+                      </span>
                     )}
                     {policyError && (
                       <p className="text-xs text-destructive">{policyError}</p>
                     )}
                   </div>
-                </>
+                </fieldset>
               )}
             </CardContent>
           </Card>
@@ -725,7 +762,7 @@ function RepoDetailPageContent({
 function BlastRadiusList({ owner, repo }: { owner: string; repo: string }) {
   const { data, loading } = useAsync(
     () => api.getBlastRadius(owner, repo),
-    [owner, repo],
+    [owner, repo]
   )
 
   if (loading) {
@@ -738,8 +775,9 @@ function BlastRadiusList({ owner, repo }: { owner: string; repo: string }) {
   if (!hasInternal && !hasCrossRepo) {
     return (
       <p className="text-sm text-muted-foreground">
-        No dependencies detected yet. Mira detects dependencies via imports,
-        Docker images, API endpoints, Terraform modules, and package references.
+        No dependencies detected yet. {SHORT_NAME} detects dependencies via
+        imports, Docker images, API endpoints, Terraform modules, and package
+        references.
       </p>
     )
   }
@@ -760,7 +798,8 @@ function BlastRadiusList({ owner, repo }: { owner: string; repo: string }) {
                   {entry.repo}
                 </Link>
                 <p className="text-xs text-muted-foreground">
-                  {entry.files.length} reference{entry.files.length !== 1 ? "s" : ""}
+                  {entry.files.length} reference
+                  {entry.files.length !== 1 ? "s" : ""}
                 </p>
               </div>
             )

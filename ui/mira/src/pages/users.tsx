@@ -1,3 +1,5 @@
+// Modified by the Mira forked for Claude Code project; see NOTICE.
+import { SHORT_NAME } from "@/lib/branding"
 import { KeyRound, Plus, Trash2, Users as UsersIcon } from "lucide-react"
 import { useState } from "react"
 import { useNavigate } from "react-router"
@@ -73,7 +75,7 @@ export function UsersPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Users</h1>
           <p className="text-sm text-muted-foreground">
-            Manage who can access the Mira dashboard.
+            Manage who can access the {SHORT_NAME} dashboard.
           </p>
         </div>
         {users && users.length > 0 && (

@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Tests for the PR description summary block composition (append/replace)."""
 
 from __future__ import annotations
@@ -296,7 +297,7 @@ class TestReviewPrSummaryPostingGate:
         new_body = provider.update_pr_description.call_args.args[1]
         assert new_body.startswith(PR_SUMMARY_START)
         assert new_body.endswith(PR_SUMMARY_END)
-        assert "## Summary by Mira" in new_body
+        assert "## Summary by Mira fork" in new_body
         assert "Author description." not in new_body
 
     @pytest.mark.asyncio

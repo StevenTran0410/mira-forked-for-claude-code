@@ -1,3 +1,4 @@
+// Modified by the Mira forked for Claude Code project; see NOTICE.
 // Shared API response/request types. Re-exported from `lib/api.ts`, so
 // `import { RepoListItem } from "@/lib/api"` continues to work.
 
@@ -44,6 +45,8 @@ export interface RepoDetail {
   external_refs_count: number
   lines_count: number
   last_indexed: string | null
+  index_error?: string
+  index_status?: string | null
   base_branch_policy?: BaseBranchPolicy | null
 }
 
@@ -378,7 +381,8 @@ export interface ContributorSummary {
   previous: ContributionWindow
 }
 
-export type ContributorSort = "commits" | "prs" | "reviews" | "recent" | "additions"
+export type ContributorSort =
+  "commits" | "prs" | "reviews" | "recent" | "additions"
 export type StatsPeriod = "day" | "week" | "month"
 
 // ── Review insights ──

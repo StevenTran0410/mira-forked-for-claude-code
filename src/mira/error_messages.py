@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Centralized LLM error message catalog.
 
 Each error has two templates:
@@ -136,6 +137,81 @@ LLM_ERROR_MESSAGES: dict[str, ErrorMessage] = {
     "codex_no_json_object": ErrorMessage(
         full="Codex CLI response did not contain a JSON object: {excerpt}",
         safe="Codex CLI response did not contain a JSON object",
+    ),
+    # Claude Code CLI errors
+    "claude_usage_limit": ErrorMessage(
+        full="Claude usage limit reached: {message}",
+        safe="Claude usage limit reached. Work is paused and resumes after the limit resets",
+    ),
+    "claude_command_not_found": ErrorMessage(
+        full="Claude Code command not found: {command!r}",
+        safe="Claude Code is not installed. Install it or set claude.command",
+    ),
+    "claude_not_logged_in": ErrorMessage(
+        full="Claude Code is not authenticated: {detail}",
+        safe="Claude Code is not signed in. Log in to the Claude CLI or check the API key",
+    ),
+    "claude_rate_limited": ErrorMessage(
+        full="Claude API is rate limited or overloaded: {detail}",
+        safe="Claude is busy right now. Try again in a few minutes",
+    ),
+    "claude_model_unavailable": ErrorMessage(
+        full="Claude model {model!r} is not available: {detail}",
+        safe="The configured model is not available to Claude Code. Pick sonnet, opus or haiku",
+    ),
+    "claude_credit_exhausted": ErrorMessage(
+        full="Claude credit or spend limit exhausted: {detail}",
+        safe="Claude credit or spend limit is used up. Add credit or raise the limit",
+    ),
+    "claude_timeout": ErrorMessage(
+        full="Claude Code timed out after {seconds}s",
+        safe="Claude Code timed out. Raise claude.timeout_seconds or review a smaller change",
+    ),
+    "claude_max_turns": ErrorMessage(
+        full="Claude Code reached its turn limit: {detail}",
+        safe="Claude Code reached its turn limit. Raise claude.review_max_turns",
+    ),
+    "claude_schema_failed": ErrorMessage(
+        full="Claude output did not match the schema: {detail}",
+        safe="Claude did not return a usable result. Try again",
+    ),
+    "claude_malformed_output": ErrorMessage(
+        full="Claude Code output could not be read: {detail}",
+        safe="Claude did not return a usable result. Try again",
+    ),
+    "claude_prompt_too_large": ErrorMessage(
+        full="Prompt is too large for Claude: {detail}",
+        safe="The change is too large for Claude. Split it into smaller pull requests",
+    ),
+    "claude_exit_failed": ErrorMessage(
+        full="Claude Code failed with exit {exit_code}: {detail}",
+        safe="Claude Code failed. Check the server logs",
+    ),
+    "claude_runner_unreachable": ErrorMessage(
+        full="Claude runner request failed: {detail}",
+        safe="The Claude runner is unreachable. Check that it is running and its secret matches",
+    ),
+    "claude_bad_checkout": ErrorMessage(
+        full="Claude checkout rejected: {detail}",
+        safe="The repository checkout could not be opened",
+    ),
+    "claude_checkout_failed": ErrorMessage(
+        full="Could not prepare the repository checkout: {detail}",
+        safe="The repository checkout could not be prepared: {detail}",
+    ),
+    "claude_auth_mode_mismatch": ErrorMessage(
+        full="The server expects Claude auth mode {expected}, the runner is set to {actual}",
+        safe=(
+            "The Claude runner's auth mode differs from the server's. "
+            "Set MIRA_CLAUDE_AUTH to the same value on both"
+        ),
+    ),
+    "claude_engine_unsupported": ErrorMessage(
+        full="The Claude Code engine only reviews GitHub pull requests",
+        safe=(
+            "The Claude Code engine only reviews GitHub pull requests. "
+            "Set the review engine to builtin for this repository"
+        ),
     ),
 }
 

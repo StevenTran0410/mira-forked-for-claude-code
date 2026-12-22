@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Forgejo provider using the Gitea-compatible REST API (`/api/v1`).
 
 Mirrors GitHubProvider but speaks Forgejo (Gitea-compatible): pull requests
@@ -21,6 +22,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 import httpx
 
+from mira.branding import DEFAULT_MENTION, SHORT_NAME
 from mira.exceptions import ConfigError, ProviderError
 from mira.models import (
     BotThreadRecord,
@@ -31,7 +33,7 @@ from mira.models import (
     UnresolvedThread,
 )
 from mira.platforms import profiles
-from mira.providers.base import CHECK_RUN_NAME, BaseProvider, CheckConclusion
+from mira.providers.base import CHECK_RUN_NAME, NOT_REVIEWED_TITLES, BaseProvider, CheckConclusion
 from mira.providers.formatting import format_comment_body, format_key_issues
 
 logger = logging.getLogger(__name__)
@@ -153,6 +155,13 @@ class ForgejoProvider(BaseProvider):
             repo=repo,
             head_sha=(pr.get("head") or {}).get("sha") or "",
             platform="forgejo",
+            state=str(pr.get("state") or "").lower(),
+            labels=[label.get("name") or "" for label in pr.get("labels") or []],
+            mergeable_state=(
+                "dirty"
+                if pr.get("mergeable") is False
+                else ("clean" if pr.get("mergeable") is True else "")
+            ),
         )
 
     async def get_repo_permission(
@@ -325,7 +334,7 @@ class ForgejoProvider(BaseProvider):
     # ── posting ─────────────────────────────────────────────────────
 
     async def post_review(
-        self, pr_info: PRInfo, result: ReviewResult, bot_name: str = "miracodeai"
+        self, pr_info: PRInfo, result: ReviewResult, bot_name: str = DEFAULT_MENTION
     ) -> None:
         delivery = result.begin_delivery()
         if not result.comments:
@@ -333,7 +342,7 @@ class ForgejoProvider(BaseProvider):
 
         summary_text = ""
         if result.summary:
-            summary_text = f"**Mira Review Summary**\n\n{result.summary}"
+            summary_text = f"**{SHORT_NAME} Review Summary**\n\n{result.summary}"
         if result.key_issues:
             summary_text += format_key_issues(result.key_issues)
 
@@ -445,6 +454,8 @@ class ForgejoProvider(BaseProvider):
         # Forgejo's commit statuses accept success/failure/error | pending;
         # "neutral" (completed with warnings) renders as a success.
         state = {"success": "success", "failure": "failure", "neutral": "success"}[conclusion]
+        if title in NOT_REVIEWED_TITLES:
+            state = "warning"
         payload: dict[str, str] = {
             "state": state,
             "context": CHECK_RUN_NAME,

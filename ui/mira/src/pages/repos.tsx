@@ -1,3 +1,4 @@
+// Modified by the Mira forked for Claude Code project; see NOTICE.
 import { Loader2, Search } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Link, useSearchParams } from "react-router"
@@ -155,6 +156,12 @@ function StatusBadge({ status, error }: { status: string; error?: string }) {
         <Badge variant="secondary" className="gap-1">
           <Loader2 className="h-3 w-3 animate-spin" />
           Indexing
+        </Badge>
+      )
+    case "incomplete":
+      return (
+        <Badge variant="outline" title={error}>
+          Index incomplete
         </Badge>
       )
     case "ready":

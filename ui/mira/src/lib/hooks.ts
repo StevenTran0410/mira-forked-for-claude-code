@@ -1,3 +1,5 @@
+// Modified by the Mira forked for Claude Code project; see NOTICE.
+import { PRODUCT_NAME, SHORT_NAME } from "@/lib/branding"
 import { useEffect, useState } from "react"
 
 const sameDeps = (a: unknown[], b: unknown[]) =>
@@ -38,10 +40,9 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = []) {
   return { data, loading, error }
 }
 
-const APP_NAME = "Mira"
 
 /**
- * Sets the browser tab title to `${title} · Mira`. Pass `null` (e.g. while data
+ * Sets the browser tab title to `${title} · <short name>`. Pass `null` (e.g. while data
  * is still loading) to show the bare app name rather than flashing a
  * placeholder.
  *
@@ -53,6 +54,6 @@ const APP_NAME = "Mira"
  */
 export function useDocumentTitle(title: string | null) {
   useEffect(() => {
-    document.title = title ? `${title} · ${APP_NAME}` : APP_NAME
+    document.title = title ? `${title} · ${SHORT_NAME}` : PRODUCT_NAME
   }, [title])
 }

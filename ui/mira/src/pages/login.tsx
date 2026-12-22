@@ -1,3 +1,5 @@
+// Modified by the Mira forked for Claude Code project; see NOTICE.
+import { PRODUCT_NAME } from "@/lib/branding"
 import { useState } from "react"
 import { Navigate } from "react-router"
 
@@ -46,9 +48,10 @@ export function LoginPage() {
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <Card className="w-full max-w-sm">
         <CardHeader className="text-center">
-          <img src="/logo.png" alt="Mira" className="mx-auto mb-2 hidden h-10 w-10 dark:block" />
-          <img src="/logo-light.png" alt="Mira" className="mx-auto mb-2 h-10 w-10 dark:hidden" />
-          <CardTitle className="text-xl">Sign in to Mira</CardTitle>
+          <img src="/logo.svg" alt="" className="mx-auto mb-2 h-10 w-10" />
+          <CardTitle className="text-xl">
+            Sign in to {PRODUCT_NAME}
+          </CardTitle>
           <CardDescription>
             Enter your credentials to continue
           </CardDescription>

@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Dashboard repos routes"""
 
 from __future__ import annotations
@@ -11,7 +12,11 @@ from typing import Literal
 
 from fastapi import HTTPException, Request
 from fastapi import Response as FastAPIResponse
+from pydantic import BaseModel
 
+from mira.branding import SHORT_NAME
+from mira.claude_code.settings import engine_for
+from mira.config import load_config
 from mira.dashboard import api as _api
 from mira.dashboard import queries as _queries
 from mira.dashboard.api import (
@@ -38,6 +43,7 @@ from mira.dashboard.api import (
     logger,
     router,
 )
+from mira.dashboard.db import RepoRecord, redact
 from mira.index.store import IndexingSuperseded, IndexStore, PackageManifestRow
 
 
@@ -230,21 +236,12 @@ def get_blast_radius_svg(owner: str, repo: str, request: Request) -> FastAPIResp
     file_scores: list[tuple[str, int]] = []
     try:
         with _open_store(owner, repo) as store:
-            all_paths = sorted(store.all_paths())
-            for path in all_paths:
-                summary_obj = store.get_summary(path)
-                if not summary_obj:
-                    continue
-                dep_count = 0
-                for sym in summary_obj.symbols:
-                    callers = store.get_call_graph(path, sym.name)
-                    dep_count += sum(1 for cp, _ in callers if cp != path)
-                if dep_count > 0:
-                    file_scores.append((path, dep_count))
+            file_scores = [(r.path, r.reference_count) for r in store.get_dependency_rankings()]
     except Exception:
         pass
-
-    file_scores.sort(key=lambda x: -x[1])
+    # The badge ranks by inbound reference rows; the store orders by distinct
+    # callers. Ties keep path order, as they always have.
+    file_scores.sort(key=lambda x: (-x[1], x[0]))
 
     # Top 3 most-depended-on = "core" files (center)
     core_files = [f for f, _ in file_scores[:3]]
@@ -310,40 +307,14 @@ def get_blast_radius(owner: str, repo: str, changed_paths: str = "") -> BlastRad
             ]
         else:
             # No changed paths — rank files by inbound dependencies
-            all_paths = sorted(store.all_paths())
-            rankings: list[tuple[str, str, list[str], int]] = []
-
-            for path in all_paths:
-                summary_obj = store.get_summary(path)
-                if not summary_obj:
-                    continue
-                called_by: set[tuple[str, str]] = set()
-                referenced_symbols: set[str] = set()
-                for sym in summary_obj.symbols:
-                    callers = store.get_call_graph(path, sym.name)
-                    for caller_path, caller_symbol in callers:
-                        if caller_path != path:
-                            called_by.add((caller_path, caller_symbol))
-                            referenced_symbols.add(sym.name)
-                if called_by:
-                    rankings.append(
-                        (
-                            path,
-                            summary_obj.summary,
-                            sorted(referenced_symbols),
-                            len(called_by),
-                        )
-                    )
-
-            rankings.sort(key=lambda x: -x[3])
             internal = [
                 BlastRadiusModel(
-                    path=path,
-                    summary=f"{summary} — {dependent_count} dependent{'s' if dependent_count != 1 else ''}",
-                    affected_symbols=syms,
+                    path=r.path,
+                    summary=f"{r.summary} — {r.dependent_count} dependent{'s' if r.dependent_count != 1 else ''}",
+                    affected_symbols=r.referenced_symbols,
                     depth=1,
                 )
-                for path, summary, syms, dependent_count in rankings
+                for r in store.get_dependency_rankings()
             ]
 
     # ── Cross-repo blast radius ──
@@ -459,7 +430,7 @@ def get_packages(owner: str, repo: str) -> list[PackageModel]:
 
 @router.post("/api/repos/{owner:path}/{repo}/index")
 async def trigger_index(owner: str, repo: str, request: Request, full: bool = False) -> dict:
-    """Trigger indexing for a repo. full=true wipes and re-indexes everything."""
+    """Trigger indexing for a repo. full=true re-indexes every eligible file."""
     _require_admin(request)
     from mira.index.status import tracker
 
@@ -522,8 +493,14 @@ async def trigger_index(owner: str, repo: str, request: Request, full: bool = Fa
     # Run indexing in background
 
     from mira.config import load_config
-    from mira.index.indexer import IndexingCancelled, index_repo
+    from mira.exceptions import UsageLimitError
+    from mira.index.indexer import IndexingCancelled, IndexingRecoveryPending, index_repo
     from mira.llm import create_llm
+    from mira.platforms.index_handlers import (
+        incomplete_reason,
+        publish_incomplete_index,
+        queue_index_retry,
+    )
 
     async def _do_index() -> None:
         store = None
@@ -536,6 +513,8 @@ async def trigger_index(owner: str, repo: str, request: Request, full: bool = Fa
             llm = create_llm(llm_config_for("indexing", config.llm))
             store = IndexStore.open(owner, repo, platform=platform, allow_fallback=False)
             run = store.claim_index_run()
+            with store.index_write(run):
+                _api._app_db.set_repo_status(owner, repo, "indexing", platform=platform)
             count = await index_repo(
                 owner=owner,
                 repo=repo,
@@ -562,9 +541,6 @@ async def trigger_index(owner: str, repo: str, request: Request, full: bool = Fa
             logger.info(
                 "Index %s for %s: %d files", "rebuild" if full else "update", full_name, count
             )
-            from mira.outbound_webhooks import INDEXING_COMPLETED, dispatch_event
-
-            await dispatch_event(INDEXING_COMPLETED, {"repo": full_name, "files_indexed": count})
         except IndexingSuperseded:
             tracker.discard(job)
             logger.info("Indexing superseded for %s", full_name)
@@ -572,20 +548,50 @@ async def trigger_index(owner: str, repo: str, request: Request, full: bool = Fa
             try:
                 with store.index_write(run) if store is not None and run else nullcontext():
                     if isinstance(exc, IndexingCancelled):
+                        if store is not None:
+                            publish_incomplete_index(
+                                _api._app_db,
+                                store,
+                                owner,
+                                repo,
+                                platform,
+                                "Indexing was cancelled. Update the index to resume.",
+                            )
                         tracker.cancel(full_name, exc.files_indexed, expected=job)
                         logger.info(
                             "Indexing cancelled for %s after %d files", full_name, exc.files_indexed
                         )
+                    elif (
+                        isinstance(exc, (IndexingRecoveryPending, UsageLimitError))
+                        and store is not None
+                    ):
+                        reason = incomplete_reason(exc)
+                        publish_incomplete_index(_api._app_db, store, owner, repo, platform, reason)
+                        queue_index_retry(platform, owner, repo, exc)
+                        tracker.fail(full_name, reason, expected=job)
                     elif isinstance(exc, EmptyRepoError):
                         _api._app_db.set_repo_status(
                             owner, repo, "empty", error=str(exc), platform=platform
                         )
                         tracker.complete(full_name, 0, expected=job)
                     else:
+                        if store is not None and run is not None:
+                            publish_incomplete_index(
+                                _api._app_db, store, owner, repo, platform, str(exc)
+                            )
                         tracker.fail(full_name, str(exc), expected=job)
                         logger.exception("Indexing failed for %s", full_name)
             except IndexingSuperseded:
                 tracker.discard(job)
+        else:
+            from mira.outbound_webhooks import INDEXING_COMPLETED, dispatch_event
+
+            try:
+                await dispatch_event(
+                    INDEXING_COMPLETED, {"repo": full_name, "files_indexed": count}
+                )
+            except Exception:
+                logger.exception("Could not notify index completion for %s", full_name)
         finally:
             if store is not None:
                 store.close()
@@ -659,12 +665,52 @@ def set_branch_policy(
     record = _pick_platform_record(records) if records else None
     if record is None:
         raise HTTPException(
-            status_code=404, detail="Repository not registered with this Mira instance"
+            status_code=404, detail=f"Repository not registered with this {SHORT_NAME} instance"
         )
     # Only override uses branches; don't persist stale values for inherit/disable.
     blob = json.dumps({"mode": body.mode, "branches": branches})
     _api._app_db.set_repo_base_branch_policy(owner, repo, blob, platform=record.platform)
     return RepoBaseBranchPolicy(mode=body.mode, branches=branches)
+
+
+class RepoReviewEngine(BaseModel):
+    # "" inherits the deployment default.
+    engine: Literal["", "builtin", "claude_code"]
+
+
+def _registered_repo(owner: str, repo: str) -> RepoRecord:
+    records = _api._app_db.get_repo_any_platform(owner, repo)
+    if not records:
+        raise HTTPException(
+            status_code=404, detail=f"Repository not registered with this {SHORT_NAME} instance"
+        )
+    return _pick_platform_record(records)
+
+
+def _engine_response(record: RepoRecord) -> dict[str, str]:
+    config = load_config()
+    return {
+        "engine": record.review_engine,
+        "effective": engine_for(config, record.review_engine),
+        "default": engine_for(config),
+        "platform": record.platform,
+    }
+
+
+@router.get("/api/repos/{owner:path}/{repo}/review-engine")
+def get_review_engine(owner: str, repo: str) -> dict[str, str]:
+    return _engine_response(_registered_repo(owner, repo))
+
+
+@router.put("/api/repos/{owner:path}/{repo}/review-engine")
+def set_review_engine(
+    owner: str, repo: str, body: RepoReviewEngine, request: Request
+) -> dict[str, str]:
+    _require_admin(request)
+    record = _registered_repo(owner, repo)
+    _api._app_db.set_repo_review_engine(owner, repo, body.engine, platform=record.platform)
+    record.review_engine = body.engine
+    return _engine_response(record)
 
 
 # Keep the catch-all detail route last.  For nested GitLab namespaces it can
@@ -722,6 +768,8 @@ def get_repo_detail(owner: str, repo: str) -> RepoDetail:
             external_refs_count=total_external_refs,
             lines_count=total_loc,
             last_indexed=last_indexed,
+            index_status=repo_record.status if repo_record else None,
+            index_error=redact(repo_record.error) if repo_record else "",
             base_branch_policy=_parse_base_branch_policy(
                 repo_record.base_branch_policy if repo_record else ""
             ),

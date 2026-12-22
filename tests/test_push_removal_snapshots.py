@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 import asyncio
 import json
 from types import SimpleNamespace
@@ -143,9 +144,10 @@ async def test_next_push_retries_incomplete_file(
     successful = index_store.get_summary("keep.py")
     assert successful.summary == "updated keep"
     assert index_store.get_summary(omitted_path) == old_summary
-    status.assert_not_called()
+    assert status.call_args.args == ("example", "repo", "incomplete")
 
     model.reset_mock()
+    status.reset_mock()
     await push(Fetcher(files), [], ["keep.py"])
 
     retry_prompt = model.await_args_list[0].args[0][0]["content"]
@@ -188,7 +190,8 @@ async def test_incomplete_tree_indexes_changes_and_keeps_recovery_pending(
     assert index_store.get_summary("keep.py").summary == "current"
     assert fetcher.refs == [CURRENT]
     assert index_store.claim_index_run().needs_reconciliation
-    index_handlers._get_app_db().set_repo_status.assert_not_called()
+    status = index_handlers._get_app_db().set_repo_status
+    assert status.call_args.args == ("example", "repo", "incomplete")
 
     # A subsequent changed-only push still makes progress while the tree is unavailable.
     with monkeypatch.context() as patch:
@@ -201,7 +204,7 @@ async def test_incomplete_tree_indexes_changes_and_keeps_recovery_pending(
     assert index_store.get_summary("keep.py").summary == "later"
     assert index_store.all_paths() == {"keep.py", "gone.py"}
     assert index_store.claim_index_run().needs_reconciliation
-    index_handlers._get_app_db().set_repo_status.assert_not_called()
+    assert status.call_args.args == ("example", "repo", "incomplete")
 
     # When tree acquisition works again, recovery removes the absent path.
     await push(Fetcher(current_files()), [], ["keep.py"])

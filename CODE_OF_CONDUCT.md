@@ -1,8 +1,9 @@
+<!-- Modified by the Mira forked for Claude Code project; see NOTICE. -->
 # Code of Conduct
 
 ## Our pledge
 
-We want Mira to be a project anyone can contribute to without fear of being treated badly because of who they are. We commit to making participation in this project a respectful and constructive experience.
+We want this to be a project anyone can contribute to without fear of being treated badly because of who they are. We commit to making participation in this project a respectful and constructive experience.
 
 ## Expected behavior
 
@@ -22,11 +23,11 @@ We want Mira to be a project anyone can contribute to without fear of being trea
 
 ## Scope
 
-This applies to all project spaces: the repository, issues, pull requests, discussions, the GitHub Sponsors page, and any community channels we run. It also applies when an individual is representing the project externally.
+This applies to all project spaces: the repository, issues, pull requests, and any community channels we run. It also applies when an individual is representing the project externally.
 
 ## Reporting
 
-Report concerns privately to **support@miracode.ai**. Reports are confidential. We will respond within a reasonable timeframe and take action proportionate to the situation, which may include warnings, temporary bans, or permanent bans.
+Report concerns privately to the maintainer through [GitHub's private report form](https://github.com/StevenTran0410/mira-forked-for-claude-code/security/advisories/new). Reports are confidential. We will respond within a reasonable timeframe and take action proportionate to the situation, which may include warnings, temporary bans, or permanent bans.
 
 Maintainers who fail to enforce this policy in good faith may face the same consequences.
 

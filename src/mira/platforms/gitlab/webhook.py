@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """GitLab webhook handling: token verification, event normalization, handlers.
 
 GitLab's webhook shape differs from GitHub's (``X-Gitlab-Token`` shared-secret
@@ -16,6 +17,7 @@ from typing import Any
 import httpx
 
 from mira.config import load_config
+from mira.index.status import PUSH_INDEXABLE_STATUSES
 from mira.platforms import profiles
 from mira.platforms.auth import PlatformAuth
 from mira.platforms.base_branch_policy import base_branch_is_filtered_for_repo
@@ -157,7 +159,7 @@ async def handle_gitlab_push(
     default_branch = project.get("default_branch", "main")
 
     repo_record = _get_app_db().get_repo(owner, repo, platform="gitlab")
-    if not repo_record or repo_record.status not in ("ready", "indexing"):
+    if not repo_record or repo_record.status not in PUSH_INDEXABLE_STATUSES:
         logger.debug("GitLab push to %s/%s skipped — not indexed", owner, repo)
         on_skip(SkipReason.INDEX_STATUS)
         return
@@ -217,9 +219,11 @@ async def handle_gitlab_note(
         _RESUME_KEYWORDS,
         PAUSE_LABEL,
         _open_store,
+        classify_command,
         run_pr_command,
         run_thread_reply,
     )
+    from mira.platforms.review_jobs import report_command_failure
 
     attrs = payload.get("object_attributes", {})
     note_body = attrs.get("note", "") or ""
@@ -233,6 +237,7 @@ async def handle_gitlab_note(
     actor = payload.get("user", {}).get("username", "")
     actor_id = payload.get("user", {}).get("id")
 
+    provider = pr_info = None
     try:
         token = await auth.get_token()
         provider = create_provider("gitlab", token)
@@ -345,8 +350,20 @@ async def handle_gitlab_note(
             user_id=actor_id,
             on_skip=on_skip,
         )
-    except Exception:
+    except Exception as exc:
         logger.exception("Error handling GitLab note on %s/%s!%s", owner, repo, iid)
+        if pr_info is None:
+            await report_command_failure(
+                provider,
+                platform="gitlab",
+                owner=owner,
+                repo=repo,
+                number=iid,
+                pr_url=mr_url,
+                bot_name=bot_name,
+                command=classify_command(note_body, mention_names(bot_name, None)),
+                exc=exc,
+            )
 
 
 async def dispatch_gitlab_event(

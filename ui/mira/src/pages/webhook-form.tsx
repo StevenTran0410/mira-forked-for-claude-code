@@ -1,3 +1,5 @@
+// Modified by the Mira forked for Claude Code project; see NOTICE.
+import { SHORT_NAME } from "@/lib/branding"
 import { ChevronLeft, Loader2, Send, Trash2 } from "lucide-react"
 import { useEffect, useState } from "react"
 import { useNavigate, useParams } from "react-router"
@@ -153,7 +155,7 @@ export function WebhookFormPage() {
           {isEdit ? "Edit webhook" : "Add webhook"}
         </h1>
         <p className="text-sm text-muted-foreground">
-          Send events to any HTTPS endpoint when Mira reviews or indexes.
+          Send events to any HTTPS endpoint when {SHORT_NAME} reviews or indexes.
         </p>
       </div>
 

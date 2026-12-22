@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Guard the dashboard's full route surface.
 
 The dashboard endpoints have thin behavioural coverage, so this snapshot is the
@@ -20,6 +21,16 @@ EXPECTED_ROUTES = {
     ("/api/admin/webhooks/{webhook_id}", "PUT"),
     ("/api/admin/webhooks/{webhook_id}/test", "POST"),
     ("/api/activity", "GET"),
+    ("/api/review-jobs", "GET"),
+    ("/api/claude/settings", "GET"),
+    ("/api/claude/settings", "PUT"),
+    ("/api/claude/status", "GET"),
+    ("/api/claude/pause/clear", "POST"),
+    ("/api/repos/{owner:path}/{repo}/review-engine", "GET"),
+    ("/api/repos/{owner:path}/{repo}/review-engine", "PUT"),
+    ("/api/review-jobs/summary", "GET"),
+    ("/api/review-jobs/{job_id}", "GET"),
+    ("/api/review-jobs/{job_id}/retry", "POST"),
     ("/api/activity/skipped-webhooks", "GET"),
     ("/api/activity/{owner}/{repo}/{pr_number}", "GET"),
     ("/api/contributors", "GET"),
@@ -46,6 +57,7 @@ EXPECTED_ROUTES = {
     ("/api/learned-rules/{owner:path}/{repo}/{rule_id}/approve", "POST"),
     ("/api/learned-rules/{owner:path}/{repo}/{rule_id}/reject", "POST"),
     ("/api/packages/search", "GET"),
+    ("/api/polling/status", "GET"),
     ("/api/relationships", "GET"),
     ("/api/relationships/custom", "GET"),
     ("/api/relationships/custom", "POST"),

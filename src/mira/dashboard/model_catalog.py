@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Dynamic model catalog — lists models from the configured backend.
 
 The static registry (llm/models.json) uses OpenRouter-style ids, so a
@@ -25,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 _CATALOG_TTL = 3600.0
 _FAILURE_TTL = 60.0
+_CLI_BACKENDS = ("codex-cli", "claude-cli")
 _cache: dict[str, tuple[float, list[dict] | None]] = {}
 _locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
@@ -35,6 +37,8 @@ def active_backend(config: LLMConfig) -> str:
         return "bedrock"
     if config.provider in {"codex-cli", "codex_cli", "codex"}:
         return "codex-cli"
+    if config.provider in {"claude-cli", "claude_cli", "claude"}:
+        return "claude-cli"
     profile = profiles.resolve(config.base_url)
     return "openrouter" if profile.get("name") == "openrouter" else "openai-compatible"
 
@@ -101,7 +105,7 @@ async def fetch_catalog(config: LLMConfig) -> list[dict] | None:
     backend = active_backend(config)
     if backend == "bedrock":
         cache_key = f"bedrock:{config.region}:{config.aws_profile or ''}"
-    elif backend == "codex-cli":
+    elif backend in _CLI_BACKENDS:
         return None
     else:
         cache_key = config.base_url
@@ -150,9 +154,10 @@ def build_options(backend: str, dynamic: list[dict] | None, purpose: str) -> lis
         provider = info.get("provider")
         if backend == "bedrock" and provider != "bedrock":
             continue
-        if backend == "codex-cli" and provider != "codex-cli":
+        if backend in _CLI_BACKENDS and provider != backend:
             continue
-        if backend not in {"bedrock", "codex-cli"} and provider in {"bedrock", "codex-cli"}:
+        own_only = {"bedrock", *_CLI_BACKENDS}
+        if backend not in own_only and provider in own_only:
             continue
         if purpose not in (info.get("purposes") or []):
             continue

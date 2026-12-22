@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Codex CLI-backed provider using the local Codex OAuth session.
 
 This provider intentionally keeps Mira's review contract unchanged: callers pass
@@ -195,11 +196,11 @@ class CodexCLIProvider:
 
     def _messages_prompt(self, messages: list[dict]) -> str:
         parts = [
-            "You are running as Mira's model backend through Codex CLI.",
-            "Follow the Mira review instructions exactly. Do not mention Codex CLI.",
+            "You are a code reviewer running through Codex CLI.",
+            "Follow the review instructions exactly. Do not mention Codex CLI.",
             "Return only the requested final answer; no prose wrappers unless explicitly requested.",
             "",
-            "## Mira messages",
+            "## Messages",
         ]
         for i, message in enumerate(messages, 1):
             role = message.get("role", "user")
@@ -231,7 +232,8 @@ class CodexCLIProvider:
             + json.dumps(schema, indent=2, sort_keys=True)
         )
 
-    def _extract_json_object(self, text: str) -> str:
+    @staticmethod
+    def _extract_json_object(text: str) -> str:
         candidate = text.strip()
         if not candidate:
             raise LLMError("codex_empty_response")

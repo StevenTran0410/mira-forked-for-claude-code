@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Click CLI for Mira."""
 
 from __future__ import annotations
@@ -11,11 +12,16 @@ from datetime import UTC
 import click
 
 from mira import __version__
+from mira.branding import DEFAULT_MENTION, PRODUCT_NAME, SHORT_NAME
+from mira.claude_code.policy import check_pr
+from mira.claude_code.settings import claude_config, engine_for
 from mira.config import load_config
+from mira.core.claude_reviewer import ClaudeReviewer
 from mira.core.engine import ReviewEngine
 from mira.core.git_snapshot import GitSnapshot
 from mira.exceptions import MiraError
 from mira.llm import create_llm
+from mira.llm.claude_cli import ClaudeCLIProvider
 from mira.models import ReviewResult, Severity
 
 
@@ -120,10 +126,10 @@ def _format_json(result: ReviewResult) -> str:
     return json.dumps(data, indent=2)
 
 
-@click.group()
+@click.group(help=f"{PRODUCT_NAME}: AI-powered PR reviewer.")
 @click.version_option(version=__version__, prog_name="mira")
 def main() -> None:
-    """Mira — AI-powered PR reviewer."""
+    pass
 
 
 @main.command()
@@ -147,7 +153,7 @@ def main() -> None:
 @click.option(
     "--trust-execution-settings",
     is_flag=True,
-    help="Operator-only: allow --config to set Codex command, auth home, sandbox, and timeout",
+    help="Operator-only: allow --config to set Codex and Claude Code execution settings",
 )
 @click.option(
     "--no-walkthrough",
@@ -213,6 +219,10 @@ def review(
     llm = create_llm(llm_config_for("review", config.llm, use_dashboard=use_dashboard))
     indexing_llm = create_llm(llm_config_for("indexing", config.llm, use_dashboard=use_dashboard))
     security_llm = create_llm(llm_config_for("security", config.llm, use_dashboard=use_dashboard))
+    # Otherwise the provider reloads config without the --config file.
+    for provider in (llm, indexing_llm, security_llm):
+        if isinstance(provider, ClaudeCLIProvider):
+            provider.claude = config.claude
 
     git_token = token or github_token
     github_provider = None
@@ -242,6 +252,29 @@ def review(
                 f"Unknown provider type {provider_type!r}. Available providers: {available}"
             ) from err
 
+        # No owner or repo: the CLI takes the engine from the config, not from a repo.
+        try:
+            blocked, _ = asyncio.run(
+                check_pr(
+                    config,
+                    github_provider,
+                    platform=provider_type,
+                    owner="",
+                    repo="",
+                    pr_url=pr_url,
+                )
+            )
+        except MiraError as e:
+            raise click.ClickException(str(e)) from e
+        if blocked:
+            raise click.ClickException(blocked.reason)
+
+    reviewer = None
+    # A local review (--base) must not read the dashboard.
+    engine_name = engine_for(config) if use_dashboard else config.review.engine
+    if engine_name == "claude_code":
+        reviewer = ClaudeReviewer(claude_config(config) if use_dashboard else config.claude, config)
+
     engine = ReviewEngine(
         config=config,
         llm=llm,
@@ -249,6 +282,7 @@ def review(
         dry_run=dry_run,
         indexing_llm=indexing_llm,
         security_llm=security_llm,
+        claude_reviewer=reviewer,
     )
 
     try:
@@ -272,7 +306,9 @@ def review(
         sys.exit(1)
 
 
-@main.command()
+@main.command(
+    help=f"Run the {SHORT_NAME} webhook server for GitHub, GitLab, Forgejo and Bitbucket."
+)
 @click.option("--host", default="0.0.0.0", help="Host to bind to")
 @click.option("--port", envvar="PORT", default=8000, type=int, help="Port to bind to")
 @click.option(
@@ -387,7 +423,6 @@ def serve(
     config_path: str | None,
     verbose: bool,
 ) -> None:
-    """Run the Mira webhook server for GitHub, GitLab, Forgejo, and/or Bitbucket."""
     try:
         import asyncio
 
@@ -417,14 +452,22 @@ def serve(
         except Exception as exc:
             raise click.ClickException(f"Invalid --config file: {exc}") from exc
 
-    github_configured = bool(app_id and private_key and webhook_secret)
+    from mira.claude_code.settings import polling_config
+    from mira.config import load_config
+
+    webhook_secret = webhook_secret or None
+    config = load_config()
+    # Either source counts, so switching polling off in the dashboard cannot stop a
+    # deployment without a webhook secret from starting.
+    polling = config.polling.enabled or polling_config(config).enabled
+    github_configured = bool(app_id and private_key and (webhook_secret or polling))
     gitlab_configured = bool(gitlab_token and gitlab_webhook_secret)
     forgejo_configured = bool(forgejo_token and forgejo_webhook_secret)
     bitbucket_configured = bool(bitbucket_token and bitbucket_webhook_secret)
     if not (github_configured or gitlab_configured or forgejo_configured or bitbucket_configured):
         raise click.ClickException(
             "No platform configured. Provide GitHub App creds (--app-id, --private-key, "
-            "--webhook-secret), GitLab creds (--gitlab-token, --gitlab-webhook-secret), "
+            "--webhook-secret or MIRA_POLLING=1), GitLab creds (--gitlab-token, --gitlab-webhook-secret), "
             "Forgejo creds (--forgejo-token, --forgejo-webhook-secret) and/or Bitbucket "
             "creds (--bitbucket-token, --bitbucket-webhook-secret)."
         )
@@ -467,18 +510,18 @@ def serve(
         )
 
     # Auto-detect the bot @mention from whichever platform's own identity when
-    # the user didn't override it. Falls back to "miracodeai" on a lookup blip.
+    # the user didn't override it. Falls back to the default mention on a lookup blip.
     if not bot_name:
         identity_auth = app_auth or gitlab_auth or forgejo_auth or bitbucket_auth
         if identity_auth is not None:
-            bot_name = asyncio.run(identity_auth.get_bot_identity()) or "miracodeai"
+            bot_name = asyncio.run(identity_auth.get_bot_identity()) or DEFAULT_MENTION
             # Bitbucket nicknames may contain characters the server rejects.
             if not all(c.isascii() and (c.isalnum() or c in "_-") for c in bot_name):
                 click.echo(f"Detected bot identity {bot_name!r} is not a valid @mention name")
-                bot_name = "miracodeai"
+                bot_name = DEFAULT_MENTION
             click.echo(f"Detected bot @mention: @{bot_name}")
         else:
-            bot_name = "miracodeai"
+            bot_name = DEFAULT_MENTION
 
     # Persist the resolved name so the dashboard UI can show the real handle.
     try:
@@ -510,7 +553,36 @@ def serve(
         ]
         if on
     )
-    click.echo(f"Starting Mira webhook server ({platforms}) on {host}:{port}")
+    if github_configured:
+        current = polling_config(config)
+        if not current.enabled:
+            mode = "webhook (polling is off; it can be turned on in the dashboard)"
+        elif webhook_secret:
+            mode = f"webhook and polling every {current.interval_seconds}s"
+        else:
+            mode = (
+                f"polling every {current.interval_seconds}s "
+                "(no webhook secret, the webhook route answers 404)"
+            )
+        click.echo(f"GitHub mode: {mode}")
+    click.echo(f"Starting {SHORT_NAME} webhook server ({platforms}) on {host}:{port}")
+    uvicorn.run(app, host=host, port=port)
+
+
+@main.command("claude-runner")
+@click.option("--host", default="127.0.0.1", show_default=True, help="Bind address")
+@click.option("--port", default=8100, show_default=True, type=int, help="Bind port")
+def claude_runner(host: str, port: int) -> None:
+    """Serve the Claude Code runner (needs MIRA_RUNNER_SECRET)."""
+    import uvicorn
+
+    from mira.claude_code.runner_server import create_runner_app
+
+    logging.basicConfig(level=logging.INFO, format="%(name)s %(levelname)s: %(message)s")
+    try:
+        app = create_runner_app()
+    except MiraError as e:
+        raise click.ClickException(str(e)) from e
     uvicorn.run(app, host=host, port=port)
 
 

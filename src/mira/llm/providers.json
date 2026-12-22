@@ -6,8 +6,8 @@
     "api_key_env": "OPENROUTER_API_KEY",
     "model_prefix": "keep",
     "extra_headers": {
-      "HTTP-Referer": "https://github.com/miracodeai/mira",
-      "X-Title": "Mira Code Reviewer"
+      "HTTP-Referer": "{repo_url}",
+      "X-Title": "{product_name}"
     },
     "reasoning_effort_map": { "max": "xhigh" },
     "reasoning_off_payload": { "reasoning": { "enabled": false } },

@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Best-effort diagnostics for verified webhooks, separate from review history."""
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from collections.abc import Callable
 from enum import Enum
 from typing import Any
 
+from mira.branding import SHORT_NAME
 from mira.dashboard.db import WebhookSkip
 
 logger = logging.getLogger(__name__)
@@ -29,7 +31,7 @@ class SkipReason(Enum):
     NO_REMAINING = "review_rest", "There are no remaining files to review."
     BUSY = "review_tracker", "A review is already running for this request."
     BOT = "bot", "Bot activity is ignored to prevent loops."
-    NO_MENTION = "mention", "The comment does not mention Mira."
+    NO_MENTION = "mention", f"The comment does not mention {SHORT_NAME}."
     NOT_PR = "comment", "The comment is not on a pull or merge request."
     DEFAULT_BRANCH = "default_branch", "Only pushes to the default branch trigger indexing."
     INDEX_STATUS = "index_status", "Incremental indexing requires a ready or indexing repository."
@@ -38,6 +40,21 @@ class SkipReason(Enum):
     NO_COMMITS = "head", "No new commits were detected."
     EVENT = "event", "This event or action does not trigger a review."
 
+
+# Skips a review was wanted for but configuration or a user decision declined.
+_POLICY_SKIPS = {
+    reason.value[0]: reason.name.lower()
+    for reason in (
+        SkipReason.BLOCKED,
+        SkipReason.NOT_ALLOWED,
+        SkipReason.BASE_BRANCH,
+        SkipReason.SYNC,
+        SkipReason.IGNORE,
+        SkipReason.PAUSED,
+        SkipReason.DENIED,
+        SkipReason.NO_REMAINING,
+    )
+}
 
 SkipCallback = Callable[[SkipReason], None]
 
@@ -61,6 +78,26 @@ async def _record(
         )
     except Exception:
         logger.warning("Could not save webhook skip decision")
+    code = _POLICY_SKIPS.get(skip.filter_name)
+    if not code or not skip.pr_number:
+        return
+    try:
+        from mira.dashboard.api import _app_db
+
+        owner, _, repo = skip.repository.rpartition("/")
+        await asyncio.to_thread(
+            _app_db.create_review_job,
+            platform=skip.platform,
+            owner=owner,
+            repo=repo,
+            pr_number=skip.pr_number,
+            state="skipped",
+            reason_code=code,
+            reason=skip.reason,
+            finished_at=skip.created_at,
+        )
+    except Exception:
+        logger.warning("Could not save skipped review job")
 
 
 def _coordinates(platform: str, event: str, payload: dict[str, Any]) -> tuple[str, int | None]:

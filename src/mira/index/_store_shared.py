@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Methods shared verbatim between SQLite and Postgres index stores.
 
 Both `IndexStore` and `PgIndexStore` mix this in. The methods here only call
@@ -18,14 +19,6 @@ if TYPE_CHECKING:
 
 
 class _StoreSharedMixin:
-    def get_summaries(self, paths: list[str]) -> dict[str, FileSummary]:
-        result: dict[str, FileSummary] = {}
-        for path in paths:
-            s = self.get_summary(path)  # type: ignore[attr-defined]
-            if s is not None:
-                result[path] = s
-        return result
-
     def get_directory_summaries(self, paths: list[str]) -> dict[str, DirectorySummary]:
         result: dict[str, DirectorySummary] = {}
         for path in paths:

@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """/api/version exposes bot_name so the dashboard can show the real @mention
 (persisted by `mira serve`) instead of a hardcoded placeholder."""
 
@@ -20,9 +21,9 @@ def patched_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppDatabase:
     return db
 
 
-def test_bot_name_defaults_to_miracodeai(patched_db: AppDatabase):
+def test_bot_name_defaults_to_the_branded_mention(patched_db: AppDatabase):
     out = core.get_version()
-    assert out["bot_name"] == "miracodeai"
+    assert out["bot_name"] == "mira-fork"
     assert out["version"]
 
 

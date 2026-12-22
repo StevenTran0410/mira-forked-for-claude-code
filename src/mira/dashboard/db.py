@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Application database for auth (users, sessions).
 
 Supports PostgreSQL via DATABASE_URL or SQLite fallback for local dev.
@@ -16,9 +17,11 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import UTC
 from typing import Any
+
+from mira.redact import redact as scrub
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +75,7 @@ CREATE TABLE IF NOT EXISTS repos (
     -- "branches": [...]} (replace it) or {"mode": "disable"} (no auto-review).
     -- '' = never set, treated as inherit.
     base_branch_policy TEXT NOT NULL DEFAULT '',
+    review_engine TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (platform, owner, repo)
 );
 
@@ -223,6 +227,55 @@ CREATE TABLE IF NOT EXISTS pr_reviewers (
     bare_approval INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (owner, repo, pr_number, reviewer)
 );
+
+CREATE TABLE IF NOT EXISTS review_jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    platform TEXT NOT NULL DEFAULT 'github',
+    owner TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    pr_number INTEGER NOT NULL DEFAULT 0,
+    pr_title TEXT NOT NULL DEFAULT '',
+    pr_url TEXT NOT NULL DEFAULT '',
+    author TEXT NOT NULL DEFAULT '',
+    head_sha TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'review',
+    engine TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'queued',
+    reason_code TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    resume_at REAL NOT NULL DEFAULT 0,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+    cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+    cost_usd REAL NOT NULL DEFAULT 0,
+    model_calls INTEGER NOT NULL DEFAULT 0,
+    findings_drafted INTEGER NOT NULL DEFAULT 0,
+    findings_posted INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL DEFAULT 0,
+    started_at REAL NOT NULL DEFAULT 0,
+    finished_at REAL NOT NULL DEFAULT 0,
+    explicit INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_review_jobs_state ON review_jobs(state, resume_at);
+CREATE INDEX IF NOT EXISTS idx_review_jobs_pr ON review_jobs(platform, owner, repo, pr_number);
+
+CREATE TABLE IF NOT EXISTS poll_state (
+    repo TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    value TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (repo, kind)
+);
+
+CREATE TABLE IF NOT EXISTS handled_events (
+    key TEXT PRIMARY KEY,
+    at REAL NOT NULL,
+    state TEXT NOT NULL DEFAULT 'claimed',
+    event TEXT NOT NULL DEFAULT '',
+    payload TEXT NOT NULL DEFAULT '',
+    offers INTEGER NOT NULL DEFAULT 0
+);
 """
 
 _PG_SCHEMA = """
@@ -264,6 +317,7 @@ CREATE TABLE IF NOT EXISTS repos (
     private BOOLEAN,
     -- Per-repo auto-review destination-branch policy; see the SQLite schema.
     base_branch_policy TEXT NOT NULL DEFAULT '',
+    review_engine TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (platform, owner, repo)
 );
 
@@ -395,6 +449,55 @@ CREATE TABLE IF NOT EXISTS pr_reviewers (
     state TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (owner, repo, pr_number, reviewer)
 );
+
+CREATE TABLE IF NOT EXISTS review_jobs (
+    id BIGSERIAL PRIMARY KEY,
+    platform TEXT NOT NULL DEFAULT 'github',
+    owner TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    pr_number INTEGER NOT NULL DEFAULT 0,
+    pr_title TEXT NOT NULL DEFAULT '',
+    pr_url TEXT NOT NULL DEFAULT '',
+    author TEXT NOT NULL DEFAULT '',
+    head_sha TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'review',
+    engine TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'queued',
+    reason_code TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    resume_at DOUBLE PRECISION NOT NULL DEFAULT 0,
+    input_tokens BIGINT NOT NULL DEFAULT 0,
+    output_tokens BIGINT NOT NULL DEFAULT 0,
+    cache_read_tokens BIGINT NOT NULL DEFAULT 0,
+    cache_write_tokens BIGINT NOT NULL DEFAULT 0,
+    cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+    model_calls INTEGER NOT NULL DEFAULT 0,
+    findings_drafted INTEGER NOT NULL DEFAULT 0,
+    findings_posted INTEGER NOT NULL DEFAULT 0,
+    created_at DOUBLE PRECISION NOT NULL DEFAULT 0,
+    started_at DOUBLE PRECISION NOT NULL DEFAULT 0,
+    finished_at DOUBLE PRECISION NOT NULL DEFAULT 0,
+    explicit INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_review_jobs_state ON review_jobs(state, resume_at);
+CREATE INDEX IF NOT EXISTS idx_review_jobs_pr ON review_jobs(platform, owner, repo, pr_number);
+
+CREATE TABLE IF NOT EXISTS poll_state (
+    repo TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    value TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (repo, kind)
+);
+
+CREATE TABLE IF NOT EXISTS handled_events (
+    key TEXT PRIMARY KEY,
+    at DOUBLE PRECISION NOT NULL,
+    state TEXT NOT NULL DEFAULT 'claimed',
+    event TEXT NOT NULL DEFAULT '',
+    payload TEXT NOT NULL DEFAULT '',
+    offers INTEGER NOT NULL DEFAULT 0
+);
 """
 
 SESSION_DURATION = 86400 * 7  # 7 days
@@ -435,6 +538,59 @@ class WebhookSkip:
     reason: str
 
 
+REASON_LIMIT = 1000
+
+
+def redact(text: str) -> str:
+    """Strip credential-shaped substrings and cap the length."""
+    return scrub(text)[:REASON_LIMIT]
+
+
+@dataclass
+class ReviewJob:
+    """One review (or index retry) run, kept so failures and pauses stay visible."""
+
+    id: int = 0
+    platform: str = "github"
+    owner: str = ""
+    repo: str = ""
+    pr_number: int = 0
+    pr_title: str = ""
+    pr_url: str = ""
+    author: str = ""
+    head_sha: str = ""
+    kind: str = "review"
+    engine: str = ""
+    state: str = "queued"
+    reason_code: str = ""
+    reason: str = ""
+    attempts: int = 0
+    resume_at: float = 0.0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
+    cost_usd: float = 0.0
+    model_calls: int = 0
+    findings_drafted: int = 0
+    findings_posted: int = 0
+    created_at: float = 0.0
+    started_at: float = 0.0
+    finished_at: float = 0.0
+    explicit: int = 0  # asked for by a user, not started by an event
+
+
+_JOB_COLUMNS = tuple(f.name for f in fields(ReviewJob))
+JOB_USAGE_COLUMNS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_read_tokens",
+    "cache_write_tokens",
+    "cost_usd",
+    "model_calls",
+)
+
+
 @dataclass
 class User:
     id: int
@@ -460,7 +616,7 @@ class GlobalRule:
 @dataclass
 class PRReviewProgress:
     """Tracks which files in a large PR have been reviewed across one or more
-    review passes. Powers `@miracodeai review-rest` and (eventually) the
+    review passes. Powers `@<bot> review-rest` and (eventually) the
     auto-advance progressive flow."""
 
     owner: str
@@ -499,6 +655,7 @@ class RepoRecord:
     conventions: str = ""
     private: bool | None = None  # None = visibility not yet known
     base_branch_policy: str = ""  # '' = inherit the deployment default
+    review_engine: str = ""  # '' = inherit, else "builtin" or "claude_code"
 
 
 @dataclass
@@ -572,6 +729,8 @@ class AppDatabase:
         self._admin_password = admin_password
         self._pg_conn = None
         self._pg_lock = threading.Lock()
+        # The resume loop and the API threads share the one SQLite connection.
+        self._job_lock = threading.Lock()
         self._sqlite_conn: sqlite3.Connection | None = None
         self._skip_conn: sqlite3.Connection | None = None
         self._skip_lock = threading.Lock()
@@ -602,8 +761,12 @@ class AppDatabase:
             if self._sqlite_memory
             else os.path.abspath(db_path)
         )
+        # Threads share this connection, and a cached statement used by two of them at once fails.
         self._sqlite_conn = sqlite3.connect(
-            self._sqlite_path, uri=self._sqlite_memory, check_same_thread=False
+            self._sqlite_path,
+            uri=self._sqlite_memory,
+            check_same_thread=False,
+            cached_statements=0,
         )
         self._sqlite_conn.execute("PRAGMA journal_mode=WAL")
         self._sqlite_conn.execute("PRAGMA foreign_keys=ON")
@@ -637,6 +800,10 @@ class AppDatabase:
         if "base_branch_policy" not in cols:
             self._sqlite_conn.execute(
                 "ALTER TABLE repos ADD COLUMN base_branch_policy TEXT NOT NULL DEFAULT ''"
+            )
+        if "review_engine" not in cols:
+            self._sqlite_conn.execute(
+                "ALTER TABLE repos ADD COLUMN review_engine TEXT NOT NULL DEFAULT ''"
             )
         progress_cols = {
             r[1]
@@ -727,6 +894,10 @@ class AppDatabase:
                 cur.execute(
                     "ALTER TABLE repos ADD COLUMN IF NOT EXISTS "
                     "base_branch_policy TEXT NOT NULL DEFAULT ''"
+                )
+                cur.execute(
+                    "ALTER TABLE repos ADD COLUMN IF NOT EXISTS "
+                    "review_engine TEXT NOT NULL DEFAULT ''"
                 )
                 cur.execute(
                     "ALTER TABLE pr_review_progress ADD COLUMN IF NOT EXISTS "
@@ -1201,6 +1372,12 @@ class AppDatabase:
         # without an installation ID, before removing the mapping.
         if installation_id <= 0:
             return 0
+        self._write(
+            "DELETE FROM review_jobs WHERE platform = 'github' AND EXISTS (SELECT 1 FROM repos "
+            "WHERE repos.platform = 'github' AND repos.installation_id = ? "
+            "AND repos.owner = review_jobs.owner AND repos.repo = review_jobs.repo)",
+            (installation_id,),
+        )
         with self._skip_writer(deleting=True) as execute:
             repos = execute(
                 "SELECT DISTINCT LOWER(owner || '/' || repo) FROM repos "
@@ -1234,6 +1411,10 @@ class AppDatabase:
 
     def delete_repo(self, owner: str, repo: str, platform: str = "github") -> None:
         self.unregister_repo(owner, repo, platform)
+        self._write(
+            "DELETE FROM review_jobs WHERE platform = ? AND owner = ? AND repo = ?",
+            (platform, owner, repo),
+        )
         try:
             with self._skip_writer(deleting=True) as execute:
                 repository = f"{owner}/{repo}"
@@ -1248,6 +1429,12 @@ class AppDatabase:
 
     def unregister_repo(self, owner: str, repo: str, platform: str = "github") -> None:
         """Reconcile registry membership without discarding history."""
+        self._write(
+            "UPDATE review_jobs SET state = 'skipped', reason_code = 'repo_removed', "
+            "reason = 'The repository was removed.', resume_at = 0, finished_at = ? "
+            "WHERE platform = ? AND owner = ? AND repo = ? AND state IN ('paused', 'queued')",
+            (time.time(), platform, owner, repo),
+        )
         if self._backend == "sqlite":
             assert self._sqlite_conn is not None
             self._sqlite_conn.execute(
@@ -1288,6 +1475,13 @@ class AppDatabase:
             (
                 "UPDATE pr_review_progress SET repo=? WHERE platform=? AND owner=? AND repo=?",
                 (new, platform, owner, old),
+            )
+        )
+        stmts.append(
+            (
+                "UPDATE review_jobs SET repo=?, pr_url=REPLACE(pr_url, ?, ?) "
+                "WHERE platform=? AND owner=? AND repo=?",
+                (new, f"/{owner}/{old}/", f"/{owner}/{new}/", platform, owner, old),
             )
         )
         for table in ("contributions", "pull_requests", "pr_reviewers"):
@@ -1360,6 +1554,7 @@ class AppDatabase:
             private=(None if row[12] is None else bool(row[12])),
             base_branch_policy=row[13] or "",
             platform=row[14],
+            review_engine=row[15] or "",
         )
 
     @staticmethod
@@ -1385,6 +1580,7 @@ class AppDatabase:
             private=(None if row[12] is None else bool(row[12])),
             base_branch_policy=row[13] or "",
             platform=row[14],
+            review_engine=row[15] or "",
         )
 
     def list_repos(self) -> list[RepoRecord]:
@@ -1393,14 +1589,14 @@ class AppDatabase:
             rows = self._sqlite_conn.execute(
                 "SELECT owner, repo, status, index_mode, files_indexed, file_count_estimate, "
                 "error, installation_id, created_at, updated_at, last_indexed_at, conventions, private, "
-                "base_branch_policy, platform FROM repos ORDER BY owner, repo"
+                "base_branch_policy, platform, review_engine FROM repos ORDER BY owner, repo"
             ).fetchall()
             return [self._sqlite_row_to_repo(r) for r in rows]
         with self._pg_cursor() as cur:
             cur.execute(
                 "SELECT owner, repo, status, index_mode, files_indexed, file_count_estimate, "
                 "error, installation_id, created_at, updated_at, last_indexed_at, conventions, private, "
-                "base_branch_policy, platform FROM repos ORDER BY owner, repo"
+                "base_branch_policy, platform, review_engine FROM repos ORDER BY owner, repo"
             )
             return [self._pg_row_to_repo(r) for r in cur.fetchall()]
 
@@ -1410,7 +1606,7 @@ class AppDatabase:
             row = self._sqlite_conn.execute(
                 "SELECT owner, repo, status, index_mode, files_indexed, file_count_estimate, "
                 "error, installation_id, created_at, updated_at, last_indexed_at, conventions, private, "
-                "base_branch_policy, platform FROM repos WHERE platform=? AND owner=? AND repo=?",
+                "base_branch_policy, platform, review_engine FROM repos WHERE platform=? AND owner=? AND repo=?",
                 (platform, owner, repo),
             ).fetchone()
             if row:
@@ -1420,7 +1616,7 @@ class AppDatabase:
             cur.execute(
                 "SELECT owner, repo, status, index_mode, files_indexed, file_count_estimate, "
                 "error, installation_id, created_at, updated_at, last_indexed_at, conventions, private, "
-                "base_branch_policy, platform FROM repos WHERE platform=%s AND owner=%s AND repo=%s",
+                "base_branch_policy, platform, review_engine FROM repos WHERE platform=%s AND owner=%s AND repo=%s",
                 (platform, owner, repo),
             )
             row = cur.fetchone()
@@ -1448,7 +1644,7 @@ class AppDatabase:
             rows = self._sqlite_conn.execute(
                 "SELECT owner, repo, status, index_mode, files_indexed, file_count_estimate, "
                 "error, installation_id, created_at, updated_at, last_indexed_at, conventions, private, "
-                "base_branch_policy, platform FROM repos WHERE owner=? AND repo=?",
+                "base_branch_policy, platform, review_engine FROM repos WHERE owner=? AND repo=?",
                 (owner, repo),
             ).fetchall()
             return [self._sqlite_row_to_repo(r) for r in rows]
@@ -1456,7 +1652,7 @@ class AppDatabase:
             cur.execute(
                 "SELECT owner, repo, status, index_mode, files_indexed, file_count_estimate, "
                 "error, installation_id, created_at, updated_at, last_indexed_at, conventions, private, "
-                "base_branch_policy, platform FROM repos WHERE owner=%s AND repo=%s",
+                "base_branch_policy, platform, review_engine FROM repos WHERE owner=%s AND repo=%s",
                 (owner, repo),
             )
             return [self._pg_row_to_repo(r) for r in cur.fetchall()]
@@ -1526,6 +1722,27 @@ class AppDatabase:
                     "UPDATE repos SET base_branch_policy=%s "
                     "WHERE platform=%s AND owner=%s AND repo=%s",
                     (policy_json, platform, owner, repo),
+                )
+                self._pg_commit()
+
+    def set_repo_review_engine(
+        self, owner: str, repo: str, engine: str, platform: str = "github"
+    ) -> None:
+        """ "" (inherit), "builtin" or "claude_code". No row is created."""
+        if engine not in ("", "builtin", "claude_code"):
+            raise ValueError(f"Unknown review engine: {engine!r}")
+        if self._backend == "sqlite":
+            assert self._sqlite_conn is not None
+            self._sqlite_conn.execute(
+                "UPDATE repos SET review_engine=? WHERE platform=? AND owner=? AND repo=?",
+                (engine, platform, owner, repo),
+            )
+            self._sqlite_conn.commit()
+        else:
+            with self._pg_cursor() as cur:
+                cur.execute(
+                    "UPDATE repos SET review_engine=%s WHERE platform=%s AND owner=%s AND repo=%s",
+                    (engine, platform, owner, repo),
                 )
                 self._pg_commit()
 
@@ -2031,6 +2248,246 @@ class AppDatabase:
             (WEBHOOK_SKIP_LIMIT,),
         )
         return [WebhookSkip(*row) for row in rows]
+
+    # ── Review jobs ──
+
+    def _write(self, sql: str, params: tuple = ()) -> int:
+        """Run a ``?``-placeholder write and return the affected row count."""
+        if self._backend == "sqlite":
+            assert self._sqlite_conn is not None
+            with self._job_lock:
+                count = self._sqlite_conn.execute(sql, params).rowcount
+                self._sqlite_conn.commit()
+            return count
+        with self._pg_cursor() as cur:
+            cur.execute(sql.replace("?", "%s"), params)
+            return cur.rowcount
+
+    def _job_rows(self, sql: str, params: tuple) -> list[tuple]:
+        if self._backend == "sqlite":
+            with self._job_lock:
+                return self._rows(sql, params)
+        # The resume loop polls for days, so its reads must survive a database restart.
+        with self._pg_cursor() as cur:
+            cur.execute(sql.replace("?", "%s"), params)
+            return cur.fetchall()
+
+    def _jobs(self, tail: str, params: tuple = ()) -> list[ReviewJob]:
+        rows = self._job_rows(f"SELECT {', '.join(_JOB_COLUMNS)} FROM review_jobs {tail}", params)
+        return [ReviewJob(*row) for row in rows]
+
+    @staticmethod
+    def _job_values(values: dict[str, Any]) -> dict[str, Any]:
+        unknown = set(values) - set(_JOB_COLUMNS[1:])
+        if unknown:
+            raise ValueError(f"Unknown review job fields: {sorted(unknown)}")
+        if "reason" in values:
+            values["reason"] = redact(values["reason"])
+        return values
+
+    def create_review_job(self, **values: Any) -> ReviewJob:
+        values = self._job_values({"created_at": time.time(), **values})
+        sql = (
+            f"INSERT INTO review_jobs ({', '.join(values)}) "
+            f"VALUES ({', '.join('?' for _ in values)}) RETURNING id"
+        )
+        if self._backend == "sqlite":
+            assert self._sqlite_conn is not None
+            with self._job_lock:
+                job_id = self._sqlite_conn.execute(sql, tuple(values.values())).fetchone()[0]
+                self._sqlite_conn.commit()
+        else:
+            with self._pg_cursor() as cur:
+                cur.execute(sql.replace("?", "%s"), tuple(values.values()))
+                job_id = cur.fetchone()[0]
+        job = self.get_review_job(job_id)
+        assert job is not None
+        return job
+
+    def update_review_job(self, job_id: int, **values: Any) -> None:
+        values = self._job_values(values)
+        assignments = ", ".join(f"{column} = ?" for column in values)
+        self._write(
+            f"UPDATE review_jobs SET {assignments} WHERE id = ?", (*values.values(), job_id)
+        )
+
+    def get_review_job(self, job_id: int) -> ReviewJob | None:
+        jobs = self._jobs("WHERE id = ?", (job_id,))
+        return jobs[0] if jobs else None
+
+    def list_review_jobs(
+        self,
+        *,
+        state: str = "",
+        owner: str = "",
+        repo: str = "",
+        pr_number: int | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[ReviewJob], int]:
+        """Newest first, with the unpaged total."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        for column, value in (("state", state), ("owner", owner), ("repo", repo)):
+            if value:
+                clauses.append(f"{column} = ?")
+                params.append(value)
+        if pr_number is not None:
+            clauses.append("pr_number = ?")
+            params.append(pr_number)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        total = self._job_rows(f"SELECT COUNT(*) FROM review_jobs {where}", tuple(params))[0][0]
+        jobs = self._jobs(
+            f"{where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+            (*params, limit, offset),
+        )
+        return jobs, total
+
+    def claim_due_paused(self, now: float, limit: int = 1) -> list[ReviewJob]:
+        """Take queued jobs and paused jobs that are due; each is handed out once."""
+        candidates = self._job_rows(
+            "SELECT id, state FROM review_jobs "
+            "WHERE state = 'queued' OR (state = 'paused' AND resume_at <= ?) "
+            "ORDER BY resume_at, id LIMIT ?",
+            (now, limit),
+        )
+        claimed: list[ReviewJob] = []
+        for job_id, state in candidates:
+            # The state guard makes a concurrent claim of the same row update nothing.
+            if self._write(
+                "UPDATE review_jobs SET state = 'running', attempts = attempts + 1, "
+                "started_at = ?, finished_at = 0 WHERE id = ? AND state = ?",
+                (now, job_id, state),
+            ):
+                job = self.get_review_job(job_id)
+                if job:
+                    claimed.append(job)
+        return claimed
+
+    def requeue_interrupted(self, max_attempts: int = 3) -> int:
+        """Recover rows a stopped process left behind; returns how many run again."""
+        self._write(
+            "UPDATE review_jobs SET state = 'failed', reason_code = 'interrupted', "
+            "reason = ?, finished_at = ? WHERE state IN ('running', 'queued') AND attempts >= ?",
+            (
+                f"Interrupted by a restart {max_attempts} times; giving up.",
+                time.time(),
+                max_attempts,
+            ),
+        )
+        return self._write(
+            "UPDATE review_jobs SET state = 'queued' WHERE state IN ('running', 'queued')"
+        )
+
+    def requeue_review_job(self, job_id: int, state: str) -> bool:
+        """Queue a job again, unless it left ``state`` since it was read."""
+        return bool(
+            self._write(
+                "UPDATE review_jobs SET state = 'queued', reason_code = '', reason = '', "
+                "attempts = 0, resume_at = 0, finished_at = 0 WHERE id = ? AND state = ?",
+                (job_id, state),
+            )
+        )
+
+    def supersede_review_jobs(
+        self, platform: str, owner: str, repo: str, pr_number: int, keep_id: int, kind: str = ""
+    ) -> None:
+        """Retire waiting reviews of a PR that a newer job replaces."""
+        # A review-rest covers only leftover files, so it cannot replace a full review.
+        only = " AND kind = 'review_rest'" if kind == "review_rest" else ""
+        self._write(
+            "UPDATE review_jobs SET state = 'skipped', reason_code = 'superseded', "
+            "reason = 'Replaced by a newer review of this pull request.', resume_at = 0, "
+            "finished_at = ? WHERE platform = ? AND owner = ? AND repo = ? AND pr_number = ? "
+            f"AND id != ? AND kind != 'index' AND state IN ('paused', 'queued'){only}",
+            (time.time(), platform, owner, repo, pr_number, keep_id),
+        )
+
+    def review_job_totals(self, since: float) -> list[tuple]:
+        """Per state: job count and summed usage of jobs created at or after ``since``."""
+        sums = ", ".join(f"COALESCE(SUM({column}), 0)" for column in JOB_USAGE_COLUMNS)
+        return self._job_rows(
+            f"SELECT state, COUNT(*), {sums} FROM review_jobs WHERE created_at >= ? GROUP BY state",
+            (since,),
+        )
+
+    def wake_usage_limited_jobs(self, now: float) -> int:
+        """Make jobs waiting on the usage limit due at once."""
+        return self._write(
+            "UPDATE review_jobs SET resume_at = ? "
+            "WHERE state = 'paused' AND reason_code = 'usage_limit' AND resume_at > ?",
+            (now, now),
+        )
+
+    # ── Handled events and polling state ──
+
+    def claim_event(self, key: str, event: str = "", payload: str = "") -> bool:
+        """Atomically take an event; False when a webhook or poll already has it."""
+        return bool(
+            self._write(
+                "INSERT INTO handled_events (key, at, event, payload) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT (key) DO UPDATE SET at = excluded.at, state = 'claimed', "
+                "event = excluded.event, payload = excluded.payload "
+                "WHERE handled_events.state = 'failed'",
+                (key, time.time(), event, payload),
+            )
+        )
+
+    def finish_event(self, key: str, *, failed_too: bool = False) -> None:
+        self._write(
+            "UPDATE handled_events SET state = 'done', payload = '' "
+            "WHERE key = ? AND (state = 'claimed' OR ? = 1)",
+            (key, int(failed_too)),
+        )
+
+    def release_event(self, key: str) -> None:
+        """The handler failed: the event may be claimed again."""
+        self._write("UPDATE handled_events SET state = 'failed' WHERE key = ?", (key,))
+
+    def release_events(self, prefix: str) -> None:
+        # substr, not LIKE: repo names contain "_", and collations differ for ranges.
+        self._write("DELETE FROM handled_events WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
+
+    def unfinished_events(self, before: float) -> list[tuple[str, float, str, str]]:
+        """Failed or cut-off events not offered again yet, as (key, at, event, payload)."""
+        rows = self._job_rows(
+            "SELECT key, at, event, payload FROM handled_events WHERE offers = 0 AND payload != '' "
+            "AND (state = 'failed' OR (state = 'claimed' AND at < ?)) ORDER BY at",
+            (before,),
+        )
+        return [(key, at, event, payload) for key, at, event, payload in rows]
+
+    def offer_event(self, key: str) -> None:
+        self._write(
+            "UPDATE handled_events SET state = 'failed', offers = offers + 1 WHERE key = ?", (key,)
+        )
+
+    def prune_events(self, before: float) -> None:
+        self._write("DELETE FROM handled_events WHERE at < ?", (before,))
+
+    def get_poll_state(self, repo: str) -> dict[str, str]:
+        rows = self._job_rows("SELECT kind, value FROM poll_state WHERE repo = ?", (repo,))
+        return dict(rows)
+
+    def set_poll_state(self, repo: str, kind: str, value: str) -> None:
+        self._write(
+            "INSERT INTO poll_state (repo, kind, value) VALUES (?, ?, ?) "
+            "ON CONFLICT (repo, kind) DO UPDATE SET value = excluded.value",
+            (repo, kind, value),
+        )
+
+    def list_poll_repos(self) -> list[str]:
+        return [row[0] for row in self._job_rows("SELECT DISTINCT repo FROM poll_state", ())]
+
+    def find_poll_repos(self, kind: str, value: str) -> list[str]:
+        sql = "SELECT repo FROM poll_state WHERE kind = ? AND value = ?"
+        return [row[0] for row in self._job_rows(sql, (kind, value))]
+
+    def rename_poll_state(self, old: str, new: str) -> None:
+        self._write("UPDATE poll_state SET repo = ? WHERE repo = ?", (new, old))
+
+    def delete_poll_state(self, repo: str) -> None:
+        self._write("DELETE FROM poll_state WHERE repo = ?", (repo,))
 
     # ── Contributors ──
 

@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Tests for review engine."""
 
 from __future__ import annotations
@@ -187,6 +188,30 @@ class TestReviewEngine:
         mock_provider.get_pr_diff.assert_called_once()
         # Should post review since there are comments
         mock_provider.post_review.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_cancelled_review_does_not_wait_for_the_walkthrough(
+        self, mock_llm: LLMProvider, mock_provider: AsyncMock
+    ):
+        import asyncio
+
+        started = asyncio.Event()
+
+        async def _hang(*_args, **_kwargs):
+            started.set()
+            await asyncio.sleep(3600)
+
+        mock_llm.walkthrough = AsyncMock(side_effect=_hang)
+        mock_llm.review = AsyncMock(side_effect=_hang)
+        engine = ReviewEngine(config=MiraConfig(), llm=mock_llm, provider=mock_provider)
+        task = asyncio.create_task(engine.review_pr("https://github.com/test/repo/pull/1"))
+        await started.wait()
+        await asyncio.sleep(0.1)
+
+        task.cancel()
+        done, _ = await asyncio.wait({task}, timeout=5)
+
+        assert done and task.cancelled()
 
     @pytest.mark.asyncio
     async def test_no_post_when_no_comments(self, mock_provider: AsyncMock):
@@ -888,7 +913,7 @@ class TestReviewEngine:
         bodies = [c[0][1] for c in mock_provider.post_comment.call_args_list]
         bodies.extend(c[0][2] for c in mock_provider.update_comment.call_args_list)
         combined = "\n".join(bodies)
-        assert "## Mira PR Walkthrough" in combined
+        assert "## Mira fork PR Walkthrough" in combined
         assert "PR walkthrough summary." in combined
 
     @pytest.mark.asyncio
@@ -1357,11 +1382,10 @@ class TestCheckRunLifecycle:
         assert "No issues to flag" not in final
 
     @pytest.mark.asyncio
-    async def test_review_pr_empty_diff_skip_not_neutral(
+    async def test_review_pr_empty_diff_skip_is_neutral(
         self, mock_llm: LLMProvider, mock_provider: AsyncMock
     ):
-        """A walkthrough-enabled review skipped on an empty diff is a plain
-        success — no generation was ever attempted."""
+        """A review skipped on an empty diff has a neutral check."""
         pr_info = await mock_provider.get_pr_info("https://github.com/test/repo/pull/1")
         mock_provider.get_pr_info.return_value = replace(pr_info, head_sha="deadbeef")
         mock_provider.get_all_bot_threads = AsyncMock(return_value=[])
@@ -1375,14 +1399,14 @@ class TestCheckRunLifecycle:
         assert result.skipped_reason is not None
         assert result.walkthrough is None
         mock_provider.finish_check_run.assert_awaited_once()
-        assert mock_provider.finish_check_run.await_args.args[2] == "success"
+        assert mock_provider.finish_check_run.await_args.args[2] == "neutral"
 
     @pytest.mark.asyncio
-    async def test_review_pr_all_files_filtered_skip_not_neutral(
+    async def test_review_pr_all_files_filtered_skip_is_neutral(
         self, mock_llm: LLMProvider, mock_provider: AsyncMock
     ):
         """A walkthrough-enabled review where every file is excluded by the
-        filters is a plain success — no generation was ever attempted."""
+        filters has a neutral check."""
         pr_info = await mock_provider.get_pr_info("https://github.com/test/repo/pull/1")
         mock_provider.get_pr_info.return_value = replace(pr_info, head_sha="deadbeef")
         mock_provider.get_all_bot_threads = AsyncMock(return_value=[])
@@ -1403,7 +1427,7 @@ class TestCheckRunLifecycle:
         assert result.skipped_reason is not None
         assert result.walkthrough is None
         mock_provider.finish_check_run.assert_awaited_once()
-        assert mock_provider.finish_check_run.await_args.args[2] == "success"
+        assert mock_provider.finish_check_run.await_args.args[2] == "neutral"
 
     @pytest.mark.asyncio
     async def test_check_run_provider_errors_never_fail_the_review(
@@ -1626,6 +1650,7 @@ class TestThreadResolution:
             return_value=json.dumps({"summary": "walkthrough", "change_groups": []})
         )
         llm.review = AsyncMock(return_value=sample_llm_response_text)
+        llm.complete_with_tools = AsyncMock(return_value=sample_llm_response_text)
         llm.complete_agentic = AsyncMock(return_value={"content": "", "tool_calls": []})
 
         config = MiraConfig()
