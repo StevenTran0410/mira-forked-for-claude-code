@@ -231,7 +231,8 @@ class CodexCLIProvider:
             + json.dumps(schema, indent=2, sort_keys=True)
         )
 
-    def _extract_json_object(self, text: str) -> str:
+    @staticmethod
+    def _extract_json_object(text: str) -> str:
         candidate = text.strip()
         if not candidate:
             raise LLMError("codex_empty_response")
