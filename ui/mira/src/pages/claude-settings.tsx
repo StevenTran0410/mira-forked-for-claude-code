@@ -104,13 +104,17 @@ function ClaudeSettingsContent() {
       setSaved(true)
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err)
+      let detail: { field?: string; message?: string } | undefined
       try {
-        const { detail } = JSON.parse(raw.replace(/^API error \d+: /, ""))
-        if (!detail.message) throw new Error("not a field error")
-        setError({ field: detail.field, message: detail.message })
+        detail = JSON.parse(raw.replace(/^API error \d+: /, "")).detail
       } catch {
-        setError({ field: "", message: "Could not save the settings." })
+        // Not JSON: the general message below applies.
       }
+      setError(
+        detail?.message
+          ? { field: detail.field ?? "", message: detail.message }
+          : { field: "", message: "Could not save the settings." }
+      )
     } finally {
       setSaving(false)
     }
