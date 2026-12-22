@@ -21,6 +21,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 import httpx
 
+from mira.branding import DEFAULT_MENTION, SHORT_NAME
 from mira.exceptions import ConfigError, ProviderError
 from mira.models import (
     BotThreadRecord,
@@ -331,7 +332,7 @@ class ForgejoProvider(BaseProvider):
     # ── posting ─────────────────────────────────────────────────────
 
     async def post_review(
-        self, pr_info: PRInfo, result: ReviewResult, bot_name: str = "miracodeai"
+        self, pr_info: PRInfo, result: ReviewResult, bot_name: str = DEFAULT_MENTION
     ) -> None:
         delivery = result.begin_delivery()
         if not result.comments:
@@ -339,7 +340,7 @@ class ForgejoProvider(BaseProvider):
 
         summary_text = ""
         if result.summary:
-            summary_text = f"**Mira Review Summary**\n\n{result.summary}"
+            summary_text = f"**{SHORT_NAME} Review Summary**\n\n{result.summary}"
         if result.key_issues:
             summary_text += format_key_issues(result.key_issues)
 

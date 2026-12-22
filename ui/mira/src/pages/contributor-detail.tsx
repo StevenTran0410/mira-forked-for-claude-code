@@ -1,3 +1,4 @@
+import { SHORT_NAME } from "@/lib/branding"
 import { ChevronLeft } from "lucide-react"
 import { Link, useParams } from "react-router"
 
@@ -201,7 +202,7 @@ export function ContributorDetailPage() {
         <Card>
           <CardHeader>
             <CardTitle>Review quality</CardTitle>
-            <CardDescription>How Mira&apos;s reviews landed on their PRs</CardDescription>
+            <CardDescription>How {SHORT_NAME}&apos;s reviews landed on their PRs</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid grid-cols-3 gap-4">

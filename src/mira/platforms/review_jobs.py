@@ -10,6 +10,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from mira.branding import DEFAULT_MENTION, SHORT_NAME
 from mira.core.engine import usage_limit_notice
 from mira.core.review_status import tracker as review_tracker
 from mira.dashboard.db import ReviewJob, redact
@@ -102,12 +103,12 @@ def _reason_code(exc: BaseException) -> str:
 
 
 def _mention(bot_name: str) -> str:
-    return f"@{(bot_name or 'miracodeai').removesuffix('[bot]')}"
+    return f"@{(bot_name or DEFAULT_MENTION).removesuffix('[bot]')}"
 
 
 async def _note_on_pr(provider: Any, pr_info: PRInfo, text: str) -> None:
     """Post or update the walkthrough comment. Best effort: the job row keeps the reason."""
-    body = f"{WALKTHROUGH_MARKER}\n## Mira PR Walkthrough\n\n{text}\n"
+    body = f"{WALKTHROUGH_MARKER}\n## {SHORT_NAME} PR Walkthrough\n\n{text}\n"
     try:
         existing = await provider.find_bot_comment(pr_info, WALKTHROUGH_MARKER)
         if existing is not None:

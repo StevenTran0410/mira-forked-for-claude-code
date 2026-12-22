@@ -5,6 +5,7 @@ from __future__ import annotations
 import abc
 from typing import Literal
 
+from mira.branding import DEFAULT_MENTION, SHORT_NAME
 from mira.models import (
     BotThreadRecord,
     FileHistoryEntry,
@@ -15,7 +16,7 @@ from mira.models import (
 )
 
 CheckConclusion = Literal["success", "failure", "neutral"]
-CHECK_RUN_NAME = "Mira"
+CHECK_RUN_NAME = SHORT_NAME
 # Outcomes where nothing was reviewed; hosts without "neutral" must not show them as passed.
 NOT_REVIEWED_TITLES = frozenset({"Code Review Paused", "Code Review Skipped"})
 
@@ -44,7 +45,7 @@ class BaseProvider(abc.ABC):
         self,
         pr_info: PRInfo,
         result: ReviewResult,
-        bot_name: str = "miracodeai",
+        bot_name: str = DEFAULT_MENTION,
     ) -> list[int]:
         """Post review comments to a pull request.
 

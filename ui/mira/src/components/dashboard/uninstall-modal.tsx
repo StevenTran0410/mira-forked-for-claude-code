@@ -1,3 +1,4 @@
+import { SHORT_NAME } from "@/lib/branding"
 import { AlertTriangle, Loader2 } from "lucide-react"
 import { useState } from "react"
 
@@ -46,7 +47,7 @@ export function UninstallModal({
               <AlertTriangle className="h-5 w-5 text-destructive" />
             </div>
             <div>
-              <DialogTitle>Mira was uninstalled from {owner}</DialogTitle>
+              <DialogTitle>{SHORT_NAME} was uninstalled from {owner}</DialogTitle>
               <DialogDescription>
                 What would you like to do with the existing data?
               </DialogDescription>

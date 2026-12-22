@@ -16,6 +16,7 @@ import httpx
 from github import Github, GithubException
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
+from mira.branding import DEFAULT_MENTION, SHORT_NAME
 from mira.exceptions import ProviderError
 from mira.models import (
     BotThreadRecord,
@@ -485,7 +486,7 @@ class GitHubProvider(BaseProvider):
         self,
         pr_info: PRInfo,
         result: ReviewResult,
-        bot_name: str = "miracodeai",
+        bot_name: str = DEFAULT_MENTION,
     ) -> list[int]:
         delivery = result.begin_delivery()
         if not result.comments:
@@ -512,7 +513,7 @@ class GitHubProvider(BaseProvider):
 
         review_body = ""
         if result.summary:
-            review_body = f"**Mira Review Summary**\n\n{result.summary}"
+            review_body = f"**{SHORT_NAME} Review Summary**\n\n{result.summary}"
         if result.key_issues:
             review_body += _format_key_issues(result.key_issues)
 

@@ -1,3 +1,4 @@
+import { SHORT_NAME } from "@/lib/branding"
 import {
   Loader2,
   Pencil,
@@ -84,7 +85,7 @@ export function WebhooksPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Webhooks</h1>
           <p className="text-sm text-muted-foreground">
-            Send a webhook to any HTTPS endpoint when Mira reviews a PR or
+            Send a webhook to any HTTPS endpoint when {SHORT_NAME} reviews a PR or
             finishes indexing. Slack, Teams, and Discord (…/slack) URLs are
             auto-formatted.
           </p>
@@ -109,7 +110,7 @@ export function WebhooksPage() {
             <div className="space-y-1">
               <p className="text-sm font-medium">No webhooks yet</p>
               <p className="max-w-sm text-sm text-muted-foreground">
-                Add a webhook to get notified at any endpoint when Mira reviews
+                Add a webhook to get notified at any endpoint when {SHORT_NAME} reviews
                 or indexes.
               </p>
             </div>

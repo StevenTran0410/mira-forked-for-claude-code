@@ -11,6 +11,7 @@ from datetime import UTC
 import click
 
 from mira import __version__
+from mira.branding import DEFAULT_MENTION, PRODUCT_NAME, SHORT_NAME
 from mira.config import load_config
 from mira.core.engine import ReviewEngine
 from mira.core.git_snapshot import GitSnapshot
@@ -121,10 +122,10 @@ def _format_json(result: ReviewResult) -> str:
     return json.dumps(data, indent=2)
 
 
-@click.group()
+@click.group(help=f"{PRODUCT_NAME}: AI-powered PR reviewer.")
 @click.version_option(version=__version__, prog_name="mira")
 def main() -> None:
-    """Mira — AI-powered PR reviewer."""
+    pass
 
 
 @main.command()
@@ -277,7 +278,9 @@ def review(
         sys.exit(1)
 
 
-@main.command()
+@main.command(
+    help=f"Run the {SHORT_NAME} webhook server for GitHub, GitLab, Forgejo and Bitbucket."
+)
 @click.option("--host", default="0.0.0.0", help="Host to bind to")
 @click.option("--port", envvar="PORT", default=8000, type=int, help="Port to bind to")
 @click.option(
@@ -392,7 +395,6 @@ def serve(
     config_path: str | None,
     verbose: bool,
 ) -> None:
-    """Run the Mira webhook server for GitHub, GitLab, Forgejo, and/or Bitbucket."""
     try:
         import asyncio
 
@@ -472,18 +474,18 @@ def serve(
         )
 
     # Auto-detect the bot @mention from whichever platform's own identity when
-    # the user didn't override it. Falls back to "miracodeai" on a lookup blip.
+    # the user didn't override it. Falls back to the default mention on a lookup blip.
     if not bot_name:
         identity_auth = app_auth or gitlab_auth or forgejo_auth or bitbucket_auth
         if identity_auth is not None:
-            bot_name = asyncio.run(identity_auth.get_bot_identity()) or "miracodeai"
+            bot_name = asyncio.run(identity_auth.get_bot_identity()) or DEFAULT_MENTION
             # Bitbucket nicknames may contain characters the server rejects.
             if not all(c.isascii() and (c.isalnum() or c in "_-") for c in bot_name):
                 click.echo(f"Detected bot identity {bot_name!r} is not a valid @mention name")
-                bot_name = "miracodeai"
+                bot_name = DEFAULT_MENTION
             click.echo(f"Detected bot @mention: @{bot_name}")
         else:
-            bot_name = "miracodeai"
+            bot_name = DEFAULT_MENTION
 
     # Persist the resolved name so the dashboard UI can show the real handle.
     try:
@@ -515,7 +517,7 @@ def serve(
         ]
         if on
     )
-    click.echo(f"Starting Mira webhook server ({platforms}) on {host}:{port}")
+    click.echo(f"Starting {SHORT_NAME} webhook server ({platforms}) on {host}:{port}")
     uvicorn.run(app, host=host, port=port)
 
 

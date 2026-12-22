@@ -5,6 +5,7 @@ from __future__ import annotations
 import enum
 from dataclasses import dataclass, field
 
+from mira.branding import DEFAULT_MENTION, SHORT_NAME
 from mira.review_outcome import DeliveryReceipt, ReviewOutcome
 
 WALKTHROUGH_MARKER = "<!-- mira-walkthrough -->"
@@ -213,7 +214,7 @@ class WalkthroughResult:
 
     def to_markdown(
         self,
-        bot_name: str = "miracodeai",
+        bot_name: str = DEFAULT_MENTION,
         review_stats: dict[Severity, int] | None = None,
         existing_issues: int = 0,
         blast_radius: list[dict] | None = None,
@@ -248,7 +249,7 @@ class WalkthroughResult:
         the whole PR. A bare "5 files reviewed" on a 25-file PR read as if 20
         files had been skipped.
         """
-        parts = [WALKTHROUGH_MARKER, "## Mira PR Walkthrough", ""]
+        parts = [WALKTHROUGH_MARKER, f"## {SHORT_NAME} PR Walkthrough", ""]
         parts.append(self.summary)
 
         failure_paths: list[str] = []
@@ -337,7 +338,7 @@ class WalkthroughResult:
                 f"{len(unverified_findings)}</summary>\n"
             )
             parts.append(
-                "_Possible issues Mira's self-check could not confirm from the diff. "
+                f"_Possible issues {SHORT_NAME}'s self-check could not confirm from the diff. "
                 "Not posted as comments; check them yourself._"
             )
             parts.append("")
@@ -442,12 +443,13 @@ class WalkthroughResult:
             parts.append("")
             parts.append("---")
             parts.append("")
-            link = f"[Mira dashboard]({dashboard_url})" if dashboard_url else "the Mira dashboard"
+            name = f"{SHORT_NAME} dashboard"
+            link = f"[{name}]({dashboard_url})" if dashboard_url else f"the {name}"
             parts.append(
                 f"> 💡 **This review will be more accurate after indexing.** "
                 f"This repo hasn't been indexed yet, so the review is based on "
                 f"the diff plus on-demand file lookups. Visit {link} to index "
-                f"this repo — Mira will then know about callers, dependents, "
+                f"this repo — {SHORT_NAME} will then know about callers, dependents, "
                 f"and cross-repo impact."
             )
 
@@ -499,7 +501,7 @@ class ReviewResult:
     token_usage: dict[str, int] = field(default_factory=dict)
     walkthrough: WalkthroughResult | None = None
     thread_decisions: list[ThreadDecision] = field(default_factory=list)
-    # Surfaced in the walkthrough banner so @miracodeai review-rest can target the rest.
+    # Surfaced in the walkthrough banner so @<bot> review-rest can target the rest.
     reviewed_paths: list[str] = field(default_factory=list)
     skipped_paths: list[str] = field(default_factory=list)
     total_paths: list[str] = field(default_factory=list)

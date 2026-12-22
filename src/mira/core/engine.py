@@ -10,6 +10,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from mira.branding import DEFAULT_MENTION, SHORT_NAME
+
 if TYPE_CHECKING:
     from mira.core.git_snapshot import GitSnapshot
     from mira.llm.base import LLMProviderProtocol
@@ -128,7 +130,7 @@ def _incomplete_summary(
     failures: list[ChunkFailure],
     total_chunks: int,
     original_summary: str,
-    mention: str = "@miracodeai",
+    mention: str = f"@{DEFAULT_MENTION}",
 ) -> str:
     """Prefix the review summary with an explicit incomplete notice.
 
@@ -203,7 +205,7 @@ def _incomplete_reason(
     failed_chunks: int,
     total_chunks: int,
     security_failed: bool,
-    mention: str = "@miracodeai",
+    mention: str = f"@{DEFAULT_MENTION}",
 ) -> str:
     """Verdict reason for a review that did not finish every pass."""
     all_failed = failed_chunks > 0 and total_chunks > 0 and failed_chunks >= total_chunks
@@ -232,7 +234,7 @@ def _clamp_confidence_to_findings(
     failed_chunks: int = 0,
     total_chunks: int = 0,
     security_failed: bool = False,
-    mention: str = "@miracodeai",
+    mention: str = f"@{DEFAULT_MENTION}",
     open_threads: list[BotThreadRecord] | None = None,
 ) -> None:
     """Tighten the walkthrough confidence score based on actual review findings.
@@ -625,7 +627,7 @@ class ReviewEngine:
         config: MiraConfig,
         llm: LLMProviderProtocol,
         provider: BaseProvider | None = None,
-        bot_name: str = "miracodeai",
+        bot_name: str = DEFAULT_MENTION,
         dry_run: bool = False,
         indexing_llm: LLMProviderProtocol | None = None,
         security_llm: LLMProviderProtocol | None = None,
@@ -660,7 +662,9 @@ class ReviewEngine:
         """
         if not self.provider:
             return None
-        placeholder = f"{WALKTHROUGH_MARKER}\n## Mira PR Walkthrough\n\n*🔍 Reviewing this PR…*\n"
+        placeholder = (
+            f"{WALKTHROUGH_MARKER}\n## {SHORT_NAME} PR Walkthrough\n\n*🔍 Reviewing this PR…*\n"
+        )
         existing_id = await self.provider.find_bot_comment(pr_info, WALKTHROUGH_MARKER)
         if existing_id is not None:
             await self.provider.update_comment(pr_info, existing_id, placeholder)
@@ -675,7 +679,7 @@ class ReviewEngine:
         """Write a short note into the one walkthrough comment. Best effort."""
         if not self.provider:
             return
-        markdown = f"{WALKTHROUGH_MARKER}\n## Mira PR Walkthrough\n\n{text}\n"
+        markdown = f"{WALKTHROUGH_MARKER}\n## {SHORT_NAME} PR Walkthrough\n\n{text}\n"
         try:
             existing = await self.provider.find_bot_comment(pr_info, WALKTHROUGH_MARKER)
             if existing is not None:
@@ -706,7 +710,7 @@ class ReviewEngine:
         """
         if not self.provider:
             return
-        markdown = f"{WALKTHROUGH_MARKER}\n## Mira PR Walkthrough\n\n*{reason}*\n"
+        markdown = f"{WALKTHROUGH_MARKER}\n## {SHORT_NAME} PR Walkthrough\n\n*{reason}*\n"
         try:
             await self.provider.update_comment(pr_info, comment_id, markdown)
         except Exception as exc:
@@ -767,7 +771,7 @@ class ReviewEngine:
 
     def _mention(self) -> str:
         """How a comment has to address the bot for a command to be picked up."""
-        return f"@{(self.bot_name or 'miracodeai').removesuffix('[bot]')}"
+        return f"@{(self.bot_name or DEFAULT_MENTION).removesuffix('[bot]')}"
 
     def _check_status_key(self, result: ReviewResult) -> str:
         """Pick the check-run conclusion from what the review actually did.
@@ -806,7 +810,7 @@ class ReviewEngine:
             return await self.provider.start_check_run(
                 pr_info,
                 title="Code Review In Progress",
-                summary="Mira is analyzing your code changes…",
+                summary=f"{SHORT_NAME} is analyzing your code changes…",
                 details_url=pr_info.url,
             )
         except Exception as exc:
@@ -1130,7 +1134,7 @@ class ReviewEngine:
                 return
             try:
                 markdown = wt.to_markdown(
-                    bot_name=self.bot_name or "miracodeai",
+                    bot_name=self.bot_name or DEFAULT_MENTION,
                     in_progress=True,
                     incremental_since=incremental_since,
                     pr_file_count=pr_file_count,
@@ -1318,12 +1322,12 @@ class ReviewEngine:
                     wt = _walkthrough_result[0]
                     if isinstance(exc, UsageLimitError):
                         failure_body = (
-                            f"{WALKTHROUGH_MARKER}\n## Mira PR Walkthrough\n\n"
+                            f"{WALKTHROUGH_MARKER}\n## {SHORT_NAME} PR Walkthrough\n\n"
                             f"*⏸️ {usage_limit_notice(exc)}*\n"
                         )
                     elif wt is not None:
                         failure_body = wt.to_markdown(
-                            bot_name=self.bot_name or "miracodeai",
+                            bot_name=self.bot_name or DEFAULT_MENTION,
                             in_progress=False,
                             failure_notice=(
                                 f"{self._format_failure_notice(exc)}\n\n{self._retry_hint()}"
@@ -1334,7 +1338,7 @@ class ReviewEngine:
                     else:
                         failure_body = (
                             f"{WALKTHROUGH_MARKER}\n"
-                            "## Mira PR Walkthrough\n\n"
+                            f"## {SHORT_NAME} PR Walkthrough\n\n"
                             "---\n\n"
                             "<details>\n"
                             "<summary><b>❌ Review failed</b> — click for details</summary>\n\n"
@@ -1521,7 +1525,7 @@ class ReviewEngine:
             )
             if all_chunks_failed:
                 markdown = (
-                    f"{WALKTHROUGH_MARKER}\n## Mira PR Walkthrough\n\n---\n\n"
+                    f"{WALKTHROUGH_MARKER}\n## {SHORT_NAME} PR Walkthrough\n\n---\n\n"
                     "<details>\n"
                     "<summary><b>❌ Review failed</b> — click for details</summary>\n\n"
                     f"{self._format_chunk_failure_notice(result.failed_chunks)}\n\n"
@@ -1553,7 +1557,7 @@ class ReviewEngine:
         ):
             try:
                 block = (
-                    f"{PR_SUMMARY_START}\n## Summary by Mira\n\n"
+                    f"{PR_SUMMARY_START}\n## Summary by {SHORT_NAME}\n\n"
                     f"{result.pr_summary_block}\n{PR_SUMMARY_END}"
                 )
                 current_body = await self.provider.get_pr_description(pr_info)
@@ -1639,7 +1643,7 @@ class ReviewEngine:
                     f"> ⚠️ {undelivered or 'Some'} finding(s) could not be confirmed as posted. "
                     f"{self._retry_hint()}"
                 )
-                body = walkthrough_body or f"{WALKTHROUGH_MARKER}\n## Mira PR Walkthrough\n"
+                body = walkthrough_body or f"{WALKTHROUGH_MARKER}\n## {SHORT_NAME} PR Walkthrough\n"
                 try:
                     existing = placeholder_id or await self.provider.find_bot_comment(
                         pr_info, WALKTHROUGH_MARKER
@@ -1715,7 +1719,7 @@ class ReviewEngine:
                 logger.debug("Feedback synthesis failed: %s", synth_err)
             store.close()
 
-            # Merge with any prior progress for this PR so @miracodeai review-rest
+            # Merge with any prior progress for this PR so @<bot> review-rest
             # can target only the still-unreviewed paths.
             try:
                 from mira.dashboard.api import _app_db
@@ -2230,7 +2234,7 @@ class ReviewEngine:
                     if bindings:
                         chunk_context += (
                             "\n\n### Independently checked Python call bindings\n"
-                            "Mira handles signature binding for the exact call pairs below. "
+                            "Signature binding is already checked for the exact call pairs below. "
                             "Review other behavior as usual and avoid duplicate binding findings.\n"
                             + "\n".join(bindings)
                         )

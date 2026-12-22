@@ -1,3 +1,4 @@
+import { SHORT_NAME } from "@/lib/branding"
 import {
   Activity,
   BookOpen,
@@ -227,19 +228,10 @@ export function DashboardLayout() {
               <SidebarMenuButton size="lg" asChild>
                 <a href="/">
                   <div className="flex aspect-square size-8 items-center justify-center">
-                    <img
-                      src="/logo.png"
-                      alt="Mira"
-                      className="hidden size-7 dark:block"
-                    />
-                    <img
-                      src="/logo-light.png"
-                      alt="Mira"
-                      className="size-7 dark:hidden"
-                    />
+                    <img src="/logo.svg" alt="" className="size-7" />
                   </div>
                   <div className="flex flex-col leading-tight">
-                    <span className="text-sm font-semibold">Mira</span>
+                    <span className="text-sm font-semibold">{SHORT_NAME}</span>
                     {version && (
                       <span className="text-[10px] text-muted-foreground tabular-nums">
                         v{version}

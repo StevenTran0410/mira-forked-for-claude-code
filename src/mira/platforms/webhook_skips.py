@@ -10,6 +10,7 @@ from collections.abc import Callable
 from enum import Enum
 from typing import Any
 
+from mira.branding import SHORT_NAME
 from mira.dashboard.db import WebhookSkip
 
 logger = logging.getLogger(__name__)
@@ -29,7 +30,7 @@ class SkipReason(Enum):
     NO_REMAINING = "review_rest", "There are no remaining files to review."
     BUSY = "review_tracker", "A review is already running for this request."
     BOT = "bot", "Bot activity is ignored to prevent loops."
-    NO_MENTION = "mention", "The comment does not mention Mira."
+    NO_MENTION = "mention", f"The comment does not mention {SHORT_NAME}."
     NOT_PR = "comment", "The comment is not on a pull or merge request."
     DEFAULT_BRANCH = "default_branch", "Only pushes to the default branch trigger indexing."
     INDEX_STATUS = "index_status", "Incremental indexing requires a ready or indexing repository."

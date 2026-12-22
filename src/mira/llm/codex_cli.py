@@ -195,11 +195,11 @@ class CodexCLIProvider:
 
     def _messages_prompt(self, messages: list[dict]) -> str:
         parts = [
-            "You are running as Mira's model backend through Codex CLI.",
-            "Follow the Mira review instructions exactly. Do not mention Codex CLI.",
+            "You are a code reviewer running through Codex CLI.",
+            "Follow the review instructions exactly. Do not mention Codex CLI.",
             "Return only the requested final answer; no prose wrappers unless explicitly requested.",
             "",
-            "## Mira messages",
+            "## Messages",
         ]
         for i, message in enumerate(messages, 1):
             role = message.get("role", "user")

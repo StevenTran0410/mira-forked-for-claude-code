@@ -106,7 +106,7 @@ class TestReviewPromptsSplit:
         )
         assert [m["role"] for m in messages] == ["system", "system", "user"]
         stable, per_pr = messages[0]["content"], messages[1]["content"]
-        assert stable.startswith("You are Mira")
+        assert stable.startswith("You are a code reviewer")
         assert "Fix the thing" not in stable and "src/app.py" not in stable
         assert "Fix the thing" in per_pr and "src/app.py" in per_pr
         assert all(CACHE_BOUNDARY not in m["content"] for m in messages)

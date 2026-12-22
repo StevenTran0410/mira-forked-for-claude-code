@@ -216,7 +216,7 @@ def _seed_feedback(store: IndexStore, scenario: Scenario, *, fake_pr: int = 999)
             comment_severity=ev["severity"],
             comment_title=ev["title"],
             signal=ev["signal"],
-            actor="miracodeai[bot]",
+            actor="mira-fork[bot]",
         )
 
 

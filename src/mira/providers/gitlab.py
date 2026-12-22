@@ -16,6 +16,7 @@ from urllib.parse import quote
 
 import httpx
 
+from mira.branding import DEFAULT_MENTION, SHORT_NAME
 from mira.exceptions import ProviderError
 from mira.models import (
     BotThreadRecord,
@@ -320,7 +321,7 @@ class GitLabProvider(BaseProvider):
     # ── posting ─────────────────────────────────────────────────────
 
     async def post_review(
-        self, pr_info: PRInfo, result: ReviewResult, bot_name: str = "miracodeai"
+        self, pr_info: PRInfo, result: ReviewResult, bot_name: str = DEFAULT_MENTION
     ) -> None:
         delivery = result.begin_delivery()
         if not result.comments:
@@ -381,7 +382,7 @@ class GitLabProvider(BaseProvider):
 
         review_body = ""
         if result.summary:
-            review_body = f"**Mira Review Summary**\n\n{result.summary}"
+            review_body = f"**{SHORT_NAME} Review Summary**\n\n{result.summary}"
         if result.key_issues:
             review_body += format_key_issues(result.key_issues)
         if review_body:
