@@ -638,6 +638,17 @@ def load_config(
     if env_claude:
         data["claude"] = {**env_claude, **(data.get("claude") or {})}
 
+    env_polling = {
+        field: value
+        for env, field in (
+            ("MIRA_POLLING", "enabled"),
+            ("MIRA_POLLING_INTERVAL", "interval_seconds"),
+        )
+        if (value := os.environ.get(env))
+    }
+    if env_polling:
+        data["polling"] = {**env_polling, **(data.get("polling") or {})}
+
     try:
         return MiraConfig.model_validate(data)
     except Exception as e:

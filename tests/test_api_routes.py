@@ -49,6 +49,7 @@ EXPECTED_ROUTES = {
     ("/api/learned-rules/{owner:path}/{repo}/{rule_id}/approve", "POST"),
     ("/api/learned-rules/{owner:path}/{repo}/{rule_id}/reject", "POST"),
     ("/api/packages/search", "GET"),
+    ("/api/polling/status", "GET"),
     ("/api/relationships", "GET"),
     ("/api/relationships/custom", "GET"),
     ("/api/relationships/custom", "POST"),

@@ -258,6 +258,18 @@ CREATE TABLE IF NOT EXISTS review_jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_review_jobs_state ON review_jobs(state, resume_at);
 CREATE INDEX IF NOT EXISTS idx_review_jobs_pr ON review_jobs(platform, owner, repo, pr_number);
+
+CREATE TABLE IF NOT EXISTS poll_state (
+    repo TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    value TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (repo, kind)
+);
+
+CREATE TABLE IF NOT EXISTS handled_events (
+    key TEXT PRIMARY KEY,
+    at REAL NOT NULL
+);
 """
 
 _PG_SCHEMA = """
@@ -463,6 +475,18 @@ CREATE TABLE IF NOT EXISTS review_jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_review_jobs_state ON review_jobs(state, resume_at);
 CREATE INDEX IF NOT EXISTS idx_review_jobs_pr ON review_jobs(platform, owner, repo, pr_number);
+
+CREATE TABLE IF NOT EXISTS poll_state (
+    repo TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    value TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (repo, kind)
+);
+
+CREATE TABLE IF NOT EXISTS handled_events (
+    key TEXT PRIMARY KEY,
+    at DOUBLE PRECISION NOT NULL
+);
 """
 
 SESSION_DURATION = 86400 * 7  # 7 days
@@ -2354,6 +2378,51 @@ class AppDatabase:
             f"AND id != ? AND kind != 'index' AND state IN ('paused', 'queued'){only}",
             (time.time(), platform, owner, repo, pr_number, keep_id),
         )
+
+    # ── Handled events and polling state ──
+
+    def claim_event(self, key: str) -> bool:
+        """Atomically take an event; False when a webhook or poll already has it."""
+        return bool(
+            self._write(
+                "INSERT INTO handled_events (key, at) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
+                (key, time.time()),
+            )
+        )
+
+    def release_event(self, key: str) -> None:
+        self._write("DELETE FROM handled_events WHERE key = ?", (key,))
+
+    def release_events(self, prefix: str) -> None:
+        # substr, not LIKE: repo names contain "_", and collations differ for ranges.
+        self._write("DELETE FROM handled_events WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
+
+    def claimed_events(self, prefix: str, before: float) -> list[tuple[str, float]]:
+        rows = self._job_rows(
+            "SELECT key, at FROM handled_events WHERE substr(key, 1, ?) = ? AND at < ?",
+            (len(prefix), prefix, before),
+        )
+        return [(key, at) for key, at in rows]
+
+    def prune_events(self, before: float) -> None:
+        self._write("DELETE FROM handled_events WHERE at < ?", (before,))
+
+    def get_poll_state(self, repo: str) -> dict[str, str]:
+        rows = self._job_rows("SELECT kind, value FROM poll_state WHERE repo = ?", (repo,))
+        return dict(rows)
+
+    def set_poll_state(self, repo: str, kind: str, value: str) -> None:
+        self._write(
+            "INSERT INTO poll_state (repo, kind, value) VALUES (?, ?, ?) "
+            "ON CONFLICT (repo, kind) DO UPDATE SET value = excluded.value",
+            (repo, kind, value),
+        )
+
+    def list_poll_repos(self) -> list[str]:
+        return [row[0] for row in self._job_rows("SELECT DISTINCT repo FROM poll_state", ())]
+
+    def delete_poll_state(self, repo: str) -> None:
+        self._write("DELETE FROM poll_state WHERE repo = ?", (repo,))
 
     # ── Contributors ──
 

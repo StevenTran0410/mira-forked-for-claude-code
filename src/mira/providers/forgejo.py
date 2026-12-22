@@ -154,6 +154,7 @@ class ForgejoProvider(BaseProvider):
             head_sha=(pr.get("head") or {}).get("sha") or "",
             platform="forgejo",
             state=str(pr.get("state") or "").lower(),
+            labels=[label.get("name") or "" for label in pr.get("labels") or []],
             mergeable_state=(
                 "dirty"
                 if pr.get("mergeable") is False

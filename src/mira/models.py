@@ -561,6 +561,7 @@ class PRInfo:
     mergeable_state: str = ""
     # Host's open/closed/merged state, lower-cased; empty when not reported.
     state: str = ""
+    labels: list[str] = field(default_factory=list)
 
 
 @dataclass

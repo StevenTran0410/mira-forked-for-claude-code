@@ -707,6 +707,11 @@ async def run_claimed_job(job: ReviewJob, bot_name: str) -> None:
         _finish(job.id, "skipped", "pr_closed", reason)
         await _note_on_pr(provider, pr_info, f"*{reason}*")
         return
+    from mira.platforms.handlers import PAUSE_LABEL
+
+    if pr_info is not None and PAUSE_LABEL in pr_info.labels:
+        _finish(job.id, "skipped", "paused_label", SkipReason.PAUSED.value[1])
+        return
     if (
         pr_info is not None
         and pr_info.head_sha

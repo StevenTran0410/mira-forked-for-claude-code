@@ -254,6 +254,7 @@ class GitHubProvider(BaseProvider):
                 author_avatar_url=(user.avatar_url or "") if user else "",
                 mergeable_state=state,
                 state=pr_state.lower() if isinstance(pr_state, str) else "",
+                labels=[label.name for label in pr.labels],
             )
 
         try:
