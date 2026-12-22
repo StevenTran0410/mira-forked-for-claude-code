@@ -2404,11 +2404,11 @@ class AppDatabase:
             )
         )
 
-    def finish_event(self, key: str) -> None:
+    def finish_event(self, key: str, *, failed_too: bool = False) -> None:
         self._write(
             "UPDATE handled_events SET state = 'done', payload = '' "
-            "WHERE key = ? AND state = 'claimed'",
-            (key,),
+            "WHERE key = ? AND (state = 'claimed' OR ? = 1)",
+            (key, int(failed_too)),
         )
 
     def release_event(self, key: str) -> None:

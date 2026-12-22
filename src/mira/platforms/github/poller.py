@@ -419,7 +419,7 @@ class Poller:
             try:
                 payload = json.loads(raw)
                 if await self._taken_over(event, payload, at):
-                    db.offer_event(key)
+                    db.finish_event(key, failed_too=True)
                     continue
                 db.offer_event(key)
                 await self._dispatch(event, payload)

@@ -375,11 +375,12 @@ async def test_crash_recovery_leaves_reviewed_and_recorded_prs_alone(db, github,
     )
     await first.close()
 
-    restarted = make_poller(github)
-    restarted._started = time.time() + 5
-    await run(restarted, github)
-    await restarted.close()
+    poller = restarted(github)
+    await run(poller, github)
+    await poller.close()
     assert actions(calls) == ["opened"]
+    # The job row has it now, so no webhook redelivery may run it again.
+    assert not db.claim_event(f"pr:{REPO}:{number}:{github.head_of(REPO, number)}")
 
 
 async def test_rate_limit_pauses_and_loses_nothing(db, github, calls, poller):
