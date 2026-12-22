@@ -569,6 +569,14 @@ class ReviewJob:
 
 
 _JOB_COLUMNS = tuple(f.name for f in fields(ReviewJob))
+JOB_USAGE_COLUMNS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_read_tokens",
+    "cache_write_tokens",
+    "cost_usd",
+    "model_calls",
+)
 
 
 @dataclass
@@ -741,8 +749,12 @@ class AppDatabase:
             if self._sqlite_memory
             else os.path.abspath(db_path)
         )
+        # Threads share this connection, and a cached statement used by two of them at once fails.
         self._sqlite_conn = sqlite3.connect(
-            self._sqlite_path, uri=self._sqlite_memory, check_same_thread=False
+            self._sqlite_path,
+            uri=self._sqlite_memory,
+            check_same_thread=False,
+            cached_statements=0,
         )
         self._sqlite_conn.execute("PRAGMA journal_mode=WAL")
         self._sqlite_conn.execute("PRAGMA foreign_keys=ON")
@@ -2377,6 +2389,22 @@ class AppDatabase:
             "finished_at = ? WHERE platform = ? AND owner = ? AND repo = ? AND pr_number = ? "
             f"AND id != ? AND kind != 'index' AND state IN ('paused', 'queued'){only}",
             (time.time(), platform, owner, repo, pr_number, keep_id),
+        )
+
+    def review_job_totals(self, since: float) -> list[tuple]:
+        """Per state: job count and summed usage of jobs created at or after ``since``."""
+        sums = ", ".join(f"COALESCE(SUM({column}), 0)" for column in JOB_USAGE_COLUMNS)
+        return self._job_rows(
+            f"SELECT state, COUNT(*), {sums} FROM review_jobs WHERE created_at >= ? GROUP BY state",
+            (since,),
+        )
+
+    def wake_usage_limited_jobs(self, now: float) -> int:
+        """Make jobs waiting on the usage limit due at once."""
+        return self._write(
+            "UPDATE review_jobs SET resume_at = ? "
+            "WHERE state = 'paused' AND reason_code = 'usage_limit' AND resume_at > ?",
+            (now, now),
         )
 
     # ── Handled events and polling state ──

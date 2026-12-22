@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import time
 from dataclasses import asdict
 from typing import Any
 
@@ -9,11 +11,68 @@ from fastapi import HTTPException, Path, Query, Request
 
 from mira.dashboard import api as _api
 from mira.dashboard.api import _require_admin, router
-from mira.dashboard.db import ReviewJob
+from mira.dashboard.db import JOB_USAGE_COLUMNS, ReviewJob
+from mira.index.store import IndexStore
+
+logger = logging.getLogger(__name__)
 
 _RETRYABLE = ("paused", "incomplete", "failed", "skipped")
 # Larger values overflow the database's integers.
 _MAX_INT = 2**31 - 1
+_WINDOWS = {"24h": 1, "7d": 7, "30d": 30}
+_ACTIVE = ("queued", "running")
+
+
+def _window(since: float) -> dict[str, Any]:
+    states: dict[str, int] = {}
+    usage: dict[str, float] = dict.fromkeys(JOB_USAGE_COLUMNS, 0)
+    for state, count, *sums in _api._app_db.review_job_totals(since):
+        states[state] = int(count)
+        for column, value in zip(JOB_USAGE_COLUMNS, sums, strict=True):
+            # Postgres sums integers as Decimal.
+            usage[column] += float(value) if column == "cost_usd" else int(value)
+    return {"jobs": sum(states.values()), "states": states, **usage}
+
+
+def _findings(job: ReviewJob) -> list[dict[str, Any]] | None:
+    """Comments of the review events this run recorded; None when they cannot be told.
+
+    Events carry no job id. One review runs per pull request at a time, so the run's
+    own time span identifies them.
+    """
+    if job.kind not in ("review", "review_rest") or not job.started_at or not job.finished_at:
+        return None
+    if _api._app_db.get_repo(job.owner, job.repo, platform=job.platform) is None:
+        return None
+    try:
+        store = IndexStore.open(job.owner, job.repo, platform=job.platform)
+        try:
+            events = {
+                e.id
+                for e in store.list_review_events_for_pr(job.pr_number)
+                if job.started_at <= e.created_at <= job.finished_at
+                and (not e.pr_url or e.pr_url == job.pr_url)
+            }
+            if not events:
+                return None
+            return [
+                {
+                    "id": c.id,
+                    "path": c.path,
+                    "line": c.line,
+                    "severity": c.severity,
+                    "category": c.category,
+                    "title": c.title,
+                    "body": c.body,
+                }
+                for c in store.list_review_comments(job.pr_number)
+                if c.review_id in events
+            ]
+        finally:
+            store.close()
+    except Exception:
+        logger.warning("Could not read the findings of review job %s", job.id, exc_info=True)
+        return None
 
 
 def _get_job(job_id: int) -> ReviewJob:
@@ -39,9 +98,21 @@ def list_review_jobs(
     return {"jobs": [asdict(job) for job in jobs], "total": total}
 
 
+# Declared before the {job_id} route, which would otherwise claim the path.
+@router.get("/api/review-jobs/summary")
+def review_job_summary() -> dict[str, Any]:
+    now = time.time()
+    return {
+        "windows": {name: _window(now - days * 86400) for name, days in _WINDOWS.items()},
+        "active": sum(_api._app_db.list_review_jobs(state=s, limit=1)[1] for s in _ACTIVE),
+    }
+
+
 @router.get("/api/review-jobs/{job_id}")
-def get_review_job(job_id: int = Path(ge=1, le=_MAX_INT)) -> ReviewJob:
-    return _get_job(job_id)
+def get_review_job(job_id: int = Path(ge=1, le=_MAX_INT)) -> dict[str, Any]:
+    """The job, plus the findings of that run (``findings`` is null when unknown)."""
+    job = _get_job(job_id)
+    return {**asdict(job), "findings": _findings(job)}
 
 
 @router.post("/api/review-jobs/{job_id}/retry")

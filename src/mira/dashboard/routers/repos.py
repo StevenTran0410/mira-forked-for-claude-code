@@ -11,8 +11,11 @@ from typing import Literal
 
 from fastapi import HTTPException, Request
 from fastapi import Response as FastAPIResponse
+from pydantic import BaseModel
 
 from mira.branding import SHORT_NAME
+from mira.claude_code.settings import engine_for
+from mira.config import load_config
 from mira.dashboard import api as _api
 from mira.dashboard import queries as _queries
 from mira.dashboard.api import (
@@ -39,6 +42,7 @@ from mira.dashboard.api import (
     logger,
     router,
 )
+from mira.dashboard.db import RepoRecord, redact
 from mira.index.store import IndexingSuperseded, IndexStore, PackageManifestRow
 
 
@@ -668,6 +672,46 @@ def set_branch_policy(
     return RepoBaseBranchPolicy(mode=body.mode, branches=branches)
 
 
+class RepoReviewEngine(BaseModel):
+    # "" inherits the deployment default.
+    engine: Literal["", "builtin", "claude_code"]
+
+
+def _registered_repo(owner: str, repo: str) -> RepoRecord:
+    records = _api._app_db.get_repo_any_platform(owner, repo)
+    if not records:
+        raise HTTPException(
+            status_code=404, detail=f"Repository not registered with this {SHORT_NAME} instance"
+        )
+    return _pick_platform_record(records)
+
+
+def _engine_response(record: RepoRecord) -> dict[str, str]:
+    config = load_config()
+    return {
+        "engine": record.review_engine,
+        "effective": engine_for(config, record.review_engine),
+        "default": engine_for(config),
+        "platform": record.platform,
+    }
+
+
+@router.get("/api/repos/{owner:path}/{repo}/review-engine")
+def get_review_engine(owner: str, repo: str) -> dict[str, str]:
+    return _engine_response(_registered_repo(owner, repo))
+
+
+@router.put("/api/repos/{owner:path}/{repo}/review-engine")
+def set_review_engine(
+    owner: str, repo: str, body: RepoReviewEngine, request: Request
+) -> dict[str, str]:
+    _require_admin(request)
+    record = _registered_repo(owner, repo)
+    _api._app_db.set_repo_review_engine(owner, repo, body.engine, platform=record.platform)
+    record.review_engine = body.engine
+    return _engine_response(record)
+
+
 # Keep the catch-all detail route last.  For nested GitLab namespaces it can
 # otherwise consume more specific paths such as ``.../files`` or ``.../rules``.
 @router.get("/api/repos/{owner:path}/{repo}", response_model=RepoDetail)
@@ -724,6 +768,7 @@ def get_repo_detail(owner: str, repo: str) -> RepoDetail:
             lines_count=total_loc,
             last_indexed=last_indexed,
             index_status=repo_record.status if repo_record else None,
+            index_error=redact(repo_record.error) if repo_record else "",
             base_branch_policy=_parse_base_branch_policy(
                 repo_record.base_branch_policy if repo_record else ""
             ),
