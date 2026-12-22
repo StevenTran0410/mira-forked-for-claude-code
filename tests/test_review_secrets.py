@@ -10,6 +10,7 @@ import pytest
 
 from mira.exceptions import LLMError, ProviderError
 from mira.platforms.review_jobs import run_job
+from mira.redact import install_log_scrubber
 from tests.review_fakes import URL, make_db, make_engine, make_llm, make_provider
 
 # (text in an exception, the part that must not survive)
@@ -31,6 +32,7 @@ SECRETS = [
 @pytest.mark.parametrize(("secret", "part"), SECRETS)
 @pytest.mark.parametrize("where", ["fetch", "model", "placeholder"])
 async def test_no_secret_leaves_the_process(tmp_path, monkeypatch, caplog, secret, part, where):
+    install_log_scrubber()  # the server does this at start
     db = make_db(tmp_path, monkeypatch)
     events = AsyncMock()
     monkeypatch.setattr("mira.outbound_webhooks.dispatch_event", events)
