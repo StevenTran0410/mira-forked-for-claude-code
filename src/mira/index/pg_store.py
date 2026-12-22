@@ -37,6 +37,7 @@ from mira.index.store import (
     SymbolInfo,
     _manifest_packages_for_write,
     _rank_dependency_rows,
+    _summaries_from_rows,
 )
 from mira.models import PRFingerprint
 
@@ -721,10 +722,10 @@ class PgIndexStore(_StoreSharedMixin):
         return IndexRun(token, pending)
 
     @contextmanager
-    def index_restart_status(self) -> Iterator[bool]:
+    def index_restart_status(self, *, assume_pending: bool = True) -> Iterator[bool]:
         """Hold the write fence while publishing whether recovery is pending."""
         with _index_transaction(self._url) as conn:
-            pending = self._lock_index_run(conn, uuid4().hex, initial_pending=True)
+            pending = self._lock_index_run(conn, uuid4().hex, initial_pending=assume_pending)
             context = _index_write_connection.set((self, conn))
             try:
                 yield pending
@@ -848,34 +849,7 @@ class PgIndexStore(_StoreSharedMixin):
                 (self._owner, self._repo, paths),
             )
 
-        found = {
-            r[0]: FileSummary(
-                path=r[0],
-                language=r[1],
-                summary=r[2],
-                content_hash=r[3],
-                loc=r[4] or 0,
-                updated_at=r[5],
-            )
-            for r in rows("language, summary, content_hash, loc, updated_at", "files", "path")
-        }
-        for r in rows("name, kind, signature, description", "symbols", "file_path"):
-            if r[0] in found:
-                found[r[0]].symbols.append(
-                    SymbolInfo(name=r[1], kind=r[2], signature=r[3], description=r[4])
-                )
-        for r in rows("target_path", "imports", "source_path"):
-            if r[0] in found:
-                found[r[0]].imports.append(r[1])
-        for r in rows("source_symbol, target_path, target_symbol", "symbol_refs", "source_path"):
-            if r[0] in found:
-                found[r[0]].symbol_refs.append((r[1], r[2], r[3]))
-        for r in rows("kind, target, description", "external_refs", "file_path"):
-            if r[0] in found:
-                found[r[0]].external_refs.append(
-                    ExternalRef(file_path=r[0], kind=r[1], target=r[2], description=r[3])
-                )
-        return found
+        return _summaries_from_rows(rows)
 
     def get_dependents(self, path: str) -> list[str]:
         rows = self._fetchall(
@@ -1605,6 +1579,14 @@ class PgIndexStore(_StoreSharedMixin):
             (self._owner, self._repo),
         )
         return [r[0] for r in rows]
+
+    def get_all_external_refs(self) -> list[ExternalRef]:
+        rows = self._fetchall(
+            "SELECT file_path, kind, target, description FROM external_refs "
+            "WHERE owner=%s AND repo=%s",
+            (self._owner, self._repo),
+        )
+        return [ExternalRef(file_path=r[0], kind=r[1], target=r[2], description=r[3]) for r in rows]
 
     def _load_external_refs(self, path: str) -> list[ExternalRef]:
         rows = self._fetchall(

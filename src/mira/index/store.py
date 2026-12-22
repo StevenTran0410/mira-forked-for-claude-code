@@ -8,7 +8,7 @@ import os
 import re
 import sqlite3
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -444,6 +444,40 @@ def _rank_dependency_rows(
     return ranked
 
 
+def _summaries_from_rows(
+    rows: Callable[[str, str, str], list[tuple]],
+) -> dict[str, FileSummary]:
+    """Assemble summaries from ``rows(columns, table, path_column)``, one call per table."""
+    found = {
+        r[0]: FileSummary(
+            path=r[0],
+            language=r[1],
+            summary=r[2],
+            content_hash=r[3],
+            loc=r[4] or 0,
+            updated_at=r[5],
+        )
+        for r in rows("language, summary, content_hash, loc, updated_at", "files", "path")
+    }
+    for r in rows("name, kind, signature, description", "symbols", "file_path"):
+        if r[0] in found:
+            found[r[0]].symbols.append(
+                SymbolInfo(name=r[1], kind=r[2], signature=r[3], description=r[4])
+            )
+    for r in rows("target_path", "imports", "source_path"):
+        if r[0] in found:
+            found[r[0]].imports.append(r[1])
+    for r in rows("source_symbol, target_path, target_symbol", "symbol_refs", "source_path"):
+        if r[0] in found:
+            found[r[0]].symbol_refs.append((r[1], r[2], r[3]))
+    for r in rows("kind, target, description", "external_refs", "file_path"):
+        if r[0] in found:
+            found[r[0]].external_refs.append(
+                ExternalRef(file_path=r[0], kind=r[1], target=r[2], description=r[3])
+            )
+    return found
+
+
 def _manifest_packages_for_write(
     file_path: str, packages: list[dict], *, replace_order: bool = False
 ) -> list[dict]:
@@ -677,14 +711,17 @@ class IndexStore(_StoreSharedMixin):
         return IndexRun(token, bool(previous and previous[0]))
 
     @contextmanager
-    def index_restart_status(self) -> Iterator[bool]:
-        """Hold the write fence while publishing whether recovery is pending."""
+    def index_restart_status(self, *, assume_pending: bool = True) -> Iterator[bool]:
+        """Hold the write fence while publishing whether recovery is pending.
+
+        ``assume_pending`` answers for a repo that has no run marker yet.
+        """
         with self._conn:
             self._conn.execute("BEGIN IMMEDIATE")
             self._conn.execute(
-                "INSERT INTO index_runs (id, token, pending) VALUES (1, ?, 1) "
+                "INSERT INTO index_runs (id, token, pending) VALUES (1, ?, ?) "
                 "ON CONFLICT(id) DO NOTHING",
-                (uuid4().hex,),
+                (uuid4().hex, int(assume_pending)),
             )
             (pending,) = self._conn.execute("SELECT pending FROM index_runs WHERE id=1").fetchone()
             yield bool(pending)
@@ -735,6 +772,21 @@ class IndexStore(_StoreSharedMixin):
         fs.symbol_refs = self._load_symbol_refs(path)
         fs.external_refs = self._load_external_refs(path)
         return fs
+
+    def get_summaries(self, paths: list[str]) -> dict[str, FileSummary]:
+        """Load many summaries with one query per table, not five per file."""
+        wanted = json.dumps(list(paths))
+
+        def rows(columns: str, table: str, path_column: str) -> list[tuple]:
+            # One JSON parameter: no bound-variable limit on large repos.
+            return self._conn.execute(
+                f"SELECT {path_column}, {columns} FROM {table} "
+                f"WHERE {path_column} IN (SELECT value FROM json_each(?))",
+                (wanted,),
+            ).fetchall()
+
+        found = _summaries_from_rows(rows)
+        return {p: found[p] for p in paths if p in found}
 
     def get_dependents(self, path: str) -> list[str]:
         """Files that import this path."""
@@ -1422,6 +1474,12 @@ class IndexStore(_StoreSharedMixin):
         rows = self._conn.execute(
             "SELECT file_path, kind, target, description FROM external_refs WHERE file_path = ?",
             (path,),
+        ).fetchall()
+        return [ExternalRef(file_path=r[0], kind=r[1], target=r[2], description=r[3]) for r in rows]
+
+    def get_all_external_refs(self) -> list[ExternalRef]:
+        rows = self._conn.execute(
+            "SELECT file_path, kind, target, description FROM external_refs"
         ).fetchall()
         return [ExternalRef(file_path=r[0], kind=r[1], target=r[2], description=r[3]) for r in rows]
 
