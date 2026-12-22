@@ -493,6 +493,9 @@ class ReviewResult:
     pr_summary_block: str = ""
     reviewed_files: int = 0
     skipped_reason: str | None = None
+    # Stable code for ``skipped_reason``, stored on the review job.
+    skip_code: str = ""
+    walkthrough_post_failed: bool = False
     token_usage: dict[str, int] = field(default_factory=dict)
     walkthrough: WalkthroughResult | None = None
     thread_decisions: list[ThreadDecision] = field(default_factory=list)
@@ -556,6 +559,8 @@ class PRInfo:
     # While GitHub is still computing, providers leave this empty rather than
     # guessing — callers must treat "" as unknown, not as a conflict.
     mergeable_state: str = ""
+    # Host's open/closed/merged state, lower-cased; empty when not reported.
+    state: str = ""
 
 
 @dataclass

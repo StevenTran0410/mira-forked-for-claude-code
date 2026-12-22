@@ -297,6 +297,7 @@ class BitbucketProvider(BaseProvider):
             repo=repo,
             head_sha=(source.get("commit") or {}).get("hash") or "",
             platform="bitbucket",
+            state=str(pr.get("state") or "").lower(),
             author=user_handle(author),
             author_avatar_url=((author.get("links") or {}).get("avatar") or {}).get("href") or "",
         )

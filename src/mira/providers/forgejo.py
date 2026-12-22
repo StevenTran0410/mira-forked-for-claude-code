@@ -153,6 +153,7 @@ class ForgejoProvider(BaseProvider):
             repo=repo,
             head_sha=(pr.get("head") or {}).get("sha") or "",
             platform="forgejo",
+            state=str(pr.get("state") or "").lower(),
             mergeable_state=(
                 "dirty"
                 if pr.get("mergeable") is False
