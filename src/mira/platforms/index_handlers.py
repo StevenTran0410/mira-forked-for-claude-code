@@ -182,6 +182,7 @@ async def run_incremental_index(
     removed_paths: list[str],
     default_branch: str,
     platform: str = "github",
+    full: bool = False,
 ) -> None:
     """Platform-neutral push-indexing core, shared by GitHub and GitLab.
 
@@ -204,7 +205,7 @@ async def run_incremental_index(
     try:
         run = store.claim_index_run()
         total_affected = len(changed_paths) + len(removed_paths)
-        full_reindex = total_affected > _INCREMENTAL_FILE_CAP or run.needs_reconciliation
+        full_reindex = full or total_affected > _INCREMENTAL_FILE_CAP or run.needs_reconciliation
         ref = default_branch
         tree_paths = None
         try:
