@@ -702,6 +702,8 @@ class AppDatabase:
         self._admin_password = admin_password
         self._pg_conn = None
         self._pg_lock = threading.Lock()
+        # The resume loop and the API threads share the one SQLite connection.
+        self._job_lock = threading.Lock()
         self._sqlite_conn: sqlite3.Connection | None = None
         self._skip_conn: sqlite3.Connection | None = None
         self._skip_lock = threading.Lock()
@@ -1331,6 +1333,12 @@ class AppDatabase:
         # without an installation ID, before removing the mapping.
         if installation_id <= 0:
             return 0
+        self._write(
+            "DELETE FROM review_jobs WHERE platform = 'github' AND EXISTS (SELECT 1 FROM repos "
+            "WHERE repos.platform = 'github' AND repos.installation_id = ? "
+            "AND repos.owner = review_jobs.owner AND repos.repo = review_jobs.repo)",
+            (installation_id,),
+        )
         with self._skip_writer(deleting=True) as execute:
             repos = execute(
                 "SELECT DISTINCT LOWER(owner || '/' || repo) FROM repos "
@@ -1364,6 +1372,10 @@ class AppDatabase:
 
     def delete_repo(self, owner: str, repo: str, platform: str = "github") -> None:
         self.unregister_repo(owner, repo, platform)
+        self._write(
+            "DELETE FROM review_jobs WHERE platform = ? AND owner = ? AND repo = ?",
+            (platform, owner, repo),
+        )
         try:
             with self._skip_writer(deleting=True) as execute:
                 repository = f"{owner}/{repo}"
@@ -1378,6 +1390,12 @@ class AppDatabase:
 
     def unregister_repo(self, owner: str, repo: str, platform: str = "github") -> None:
         """Reconcile registry membership without discarding history."""
+        self._write(
+            "UPDATE review_jobs SET state = 'skipped', reason_code = 'repo_removed', "
+            "reason = 'The repository was removed.', resume_at = 0, finished_at = ? "
+            "WHERE platform = ? AND owner = ? AND repo = ? AND state IN ('paused', 'queued')",
+            (time.time(), platform, owner, repo),
+        )
         if self._backend == "sqlite":
             assert self._sqlite_conn is not None
             self._sqlite_conn.execute(
@@ -1418,6 +1436,13 @@ class AppDatabase:
             (
                 "UPDATE pr_review_progress SET repo=? WHERE platform=? AND owner=? AND repo=?",
                 (new, platform, owner, old),
+            )
+        )
+        stmts.append(
+            (
+                "UPDATE review_jobs SET repo=?, pr_url=REPLACE(pr_url, ?, ?) "
+                "WHERE platform=? AND owner=? AND repo=?",
+                (new, f"/{owner}/{old}/", f"/{owner}/{new}/", platform, owner, old),
             )
         )
         for table in ("contributions", "pull_requests", "pr_reviewers"):
@@ -2168,8 +2193,9 @@ class AppDatabase:
         """Run a ``?``-placeholder write and return the affected row count."""
         if self._backend == "sqlite":
             assert self._sqlite_conn is not None
-            count = self._sqlite_conn.execute(sql, params).rowcount
-            self._sqlite_conn.commit()
+            with self._job_lock:
+                count = self._sqlite_conn.execute(sql, params).rowcount
+                self._sqlite_conn.commit()
             return count
         with self._pg_cursor() as cur:
             cur.execute(sql.replace("?", "%s"), params)
@@ -2177,7 +2203,8 @@ class AppDatabase:
 
     def _job_rows(self, sql: str, params: tuple) -> list[tuple]:
         if self._backend == "sqlite":
-            return self._rows(sql, params)
+            with self._job_lock:
+                return self._rows(sql, params)
         # The resume loop polls for days, so its reads must survive a database restart.
         with self._pg_cursor() as cur:
             cur.execute(sql.replace("?", "%s"), params)
@@ -2204,8 +2231,9 @@ class AppDatabase:
         )
         if self._backend == "sqlite":
             assert self._sqlite_conn is not None
-            job_id = self._sqlite_conn.execute(sql, tuple(values.values())).fetchone()[0]
-            self._sqlite_conn.commit()
+            with self._job_lock:
+                job_id = self._sqlite_conn.execute(sql, tuple(values.values())).fetchone()[0]
+                self._sqlite_conn.commit()
         else:
             with self._pg_cursor() as cur:
                 cur.execute(sql.replace("?", "%s"), tuple(values.values()))
@@ -2289,15 +2317,27 @@ class AppDatabase:
             "UPDATE review_jobs SET state = 'queued' WHERE state IN ('running', 'queued')"
         )
 
+    def requeue_review_job(self, job_id: int, state: str) -> bool:
+        """Queue a job again, unless it left ``state`` since it was read."""
+        return bool(
+            self._write(
+                "UPDATE review_jobs SET state = 'queued', reason_code = '', reason = '', "
+                "attempts = 0, resume_at = 0, finished_at = 0 WHERE id = ? AND state = ?",
+                (job_id, state),
+            )
+        )
+
     def supersede_review_jobs(
-        self, platform: str, owner: str, repo: str, pr_number: int, keep_id: int
+        self, platform: str, owner: str, repo: str, pr_number: int, keep_id: int, kind: str = ""
     ) -> None:
         """Retire waiting reviews of a PR that a newer job replaces."""
+        # A review-rest covers only leftover files, so it cannot replace a full review.
+        only = " AND kind = 'review_rest'" if kind == "review_rest" else ""
         self._write(
             "UPDATE review_jobs SET state = 'skipped', reason_code = 'superseded', "
             "reason = 'Replaced by a newer review of this pull request.', resume_at = 0, "
             "finished_at = ? WHERE platform = ? AND owner = ? AND repo = ? AND pr_number = ? "
-            "AND id != ? AND kind != 'index' AND state IN ('paused', 'queued')",
+            f"AND id != ? AND kind != 'index' AND state IN ('paused', 'queued'){only}",
             (time.time(), platform, owner, repo, pr_number, keep_id),
         )
 

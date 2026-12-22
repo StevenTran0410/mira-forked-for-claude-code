@@ -210,7 +210,7 @@ async def test_verified_threads_are_resolved_on_a_normal_run(db, events):
 
 
 @pytest.mark.asyncio
-async def test_busy_review_is_skipped_without_a_row(db, events):
+async def test_busy_review_waits(db, events):
     from mira.core.review_status import tracker
 
     tracker.start("acme/app", 1, "", URL)
@@ -220,7 +220,7 @@ async def test_busy_review_is_skipped_without_a_row(db, events):
     finally:
         tracker.complete("acme/app", 1)
     assert skipped == [SkipReason.BUSY]
-    assert db.list_review_jobs()[1] == 0
+    assert only_job(db).reason_code == "busy"
 
 
 @pytest.mark.asyncio

@@ -686,9 +686,11 @@ class ReviewEngine:
             logger.warning("Failed to post walkthrough note: %s", exc)
 
     async def _skip_for_conflict(self, pr_info: PRInfo) -> ReviewResult:
+        # Forgejo's flag does not tell a conflict from "cannot merge yet".
+        conflicts = "possible merge conflicts" if pr_info.platform == "forgejo" else None
         reason = (
-            "Skipped: this pull request has merge conflicts and its diff is empty. "
-            f"Resolve the conflicts and comment `{self._mention()} review` to run the review."
+            f"Skipped: this pull request has {conflicts or 'merge conflicts'} and its diff is "
+            f"empty. Resolve the conflicts and comment `{self._mention()} review` to run the review."
         )
         if not self.dry_run:
             await self._upsert_walkthrough(pr_info, f"*⚠️ {reason}*")
@@ -1083,9 +1085,13 @@ class ReviewEngine:
             # Thread verification may have hit the limit; the conflict note returns early.
             self._raise_if_usage_limited()
             # The host computes mergeability lazily, and an empty diff may be a conflict.
+            pending = ("", "unknown")
+            if pr_info.platform == "forgejo":
+                # It also answers "not mergeable" while it is still checking.
+                pending += ("dirty",)
             for _ in range(_MERGEABLE_ATTEMPTS):
                 if pr_info.platform not in ("github", "forgejo") or (
-                    pr_info.mergeable_state not in ("", "unknown")
+                    pr_info.mergeable_state not in pending
                 ):
                     break
                 await _asyncio.sleep(_MERGEABLE_RETRY_DELAY)
@@ -1093,7 +1099,7 @@ class ReviewEngine:
                 pr_info.mergeable_state = fresh.mergeable_state
             if pr_info.mergeable_state == "dirty":
                 return await self._skip_for_conflict(pr_info)
-        elif pr_info.mergeable_state == "dirty":
+        elif pr_info.mergeable_state == "dirty" and pr_info.platform != "forgejo":
             conflict_note = (
                 "> ⚠️ This pull request has merge conflicts. The review covers the diff as "
                 "it is now; run it again after the conflicts are resolved."

@@ -27,7 +27,12 @@ from mira.llm.utils import strip_code_fences, strip_think_blocks
 from mira.models import PRInfo
 from mira.platforms.command_policy import is_command_allowed
 from mira.platforms.mentions import strip_mentions
-from mira.platforms.review_jobs import dispatch_completed, run_job
+from mira.platforms.review_jobs import (
+    dispatch_completed,
+    publish_skip_check,
+    record_permission_failure,
+    run_job,
+)
 from mira.platforms.webhook_skips import SkipCallback, SkipReason, noop_skip
 
 logger = logging.getLogger(__name__)
@@ -120,6 +125,16 @@ def build_engine(
     return engine
 
 
+async def _skip_check(provider: Any, pr_url: str, platform: str, reason: str) -> None:
+    """Best effort: show why a command was not run on the PR's head commit."""
+    if platform != "github":
+        return
+    try:
+        await publish_skip_check(provider, await provider.get_pr_info(pr_url), reason)
+    except Exception as exc:
+        logger.warning("Could not report on %s: %s", pr_url, exc)
+
+
 async def run_pr_review(
     provider: Any,
     owner: str,
@@ -199,6 +214,7 @@ async def run_pr_command(
     config = load_config()
 
     command = classify_command(question, [])
+    lookup_errors: list[Exception] = []
     if not await is_command_allowed(
         config,
         command,
@@ -207,9 +223,25 @@ async def run_pr_command(
         owner=owner,
         repo=repo,
         user_id=user_id,
+        on_error=lookup_errors.append,
     ):
-        if command in {"review", "review_rest"}:
+        if command not in {"review", "review_rest"}:
+            return
+        if lookup_errors:
+            record_permission_failure(
+                platform=platform,
+                owner=owner,
+                repo=repo,
+                number=number,
+                pr_url=pr_url,
+                command=command,
+                exc=lookup_errors[0],
+            )
+            why = "Could not check whether this command is allowed."
+        else:
             on_skip(SkipReason.DENIED)
+            why = SkipReason.DENIED.value[1]
+        await _skip_check(provider, pr_url, platform, why)
         return
 
     # Pause/resume/reject have dedicated handlers; never fall through to a
@@ -237,6 +269,9 @@ async def run_pr_command(
                     pr_info_for_reply,
                     f"> @{actor}: nothing left to review — every file in this "
                     "PR has already been covered. 🎉",
+                )
+                await publish_skip_check(
+                    provider, pr_info_for_reply, SkipReason.NO_REMAINING.value[1]
                 )
                 return
             only_paths = set(progress.skipped_paths)
