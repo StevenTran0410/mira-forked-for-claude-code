@@ -28,6 +28,7 @@ from mira.dashboard.auth import AuthMiddleware, create_auth_router
 from mira.dashboard.db import AppDatabase, RepoRecord
 from mira.index.relationships import RelationshipStore
 from mira.index.store import IndexingSuperseded, IndexStore
+from mira.models import severity_name
 from mira.review_outcome import ReviewOutcome
 
 logger = logging.getLogger(__name__)
@@ -1475,7 +1476,7 @@ def get_activity_detail(owner: str, repo: str, pr_number: int) -> ActivityDetail
                     review_id=c.review_id,
                     path=c.path,
                     line=c.line,
-                    severity=c.severity,
+                    severity=severity_name(c.severity),
                     category=c.category,
                     title=c.title,
                     body=c.body,

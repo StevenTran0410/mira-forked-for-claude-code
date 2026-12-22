@@ -13,6 +13,7 @@ from mira.dashboard import api as _api
 from mira.dashboard.api import _require_admin, router
 from mira.dashboard.db import JOB_USAGE_COLUMNS, ReviewJob
 from mira.index.store import IndexStore
+from mira.models import severity_name
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +61,7 @@ def _findings(job: ReviewJob) -> list[dict[str, Any]] | None:
                     "id": c.id,
                     "path": c.path,
                     "line": c.line,
-                    "severity": c.severity,
+                    "severity": severity_name(c.severity),
                     "category": c.category,
                     "title": c.title,
                     "body": c.body,

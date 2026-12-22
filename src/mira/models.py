@@ -20,6 +20,11 @@ class FileChangeType(enum.Enum):
     RENAMED = "renamed"
 
 
+def severity_name(stored: str) -> str:
+    """The name for a stored severity; reviews save the number."""
+    return Severity(int(stored)).name.lower() if stored in ("1", "2", "3", "4") else stored
+
+
 class Severity(enum.IntEnum):
     """Review comment severity, ordered from most to least severe."""
 
