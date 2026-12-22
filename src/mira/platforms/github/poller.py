@@ -187,9 +187,7 @@ class Poller:
         status = response.status_code
         exhausted = response.headers.get("x-ratelimit-remaining") == "0"
         limited = status == 403 and (
-            exhausted
-            or "retry-after" in response.headers
-            or "rate limit" in response.text.lower()
+            exhausted or "retry-after" in response.headers or "rate limit" in response.text.lower()
         )
         if status == 429 or limited:
             self._pause(_wait_seconds(response))

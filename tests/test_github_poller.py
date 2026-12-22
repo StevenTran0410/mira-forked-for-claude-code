@@ -787,3 +787,12 @@ async def test_app_auth_survives_a_wrong_pc_clock(hours, monkeypatch):
         await poller.close()
     finally:
         github.close()
+
+
+async def test_empty_repository_is_indexed_on_its_first_push(db, github, calls, poller):
+    github.add_repo("acme/new", empty=True)
+    await run(poller, github)
+    github.push("acme/new", [("added", "a.py")])
+    await run(poller, github)
+    assert names(calls) == ["handle_push_index"]
+    assert calls[0][1]["mira_full_reindex"] is True
