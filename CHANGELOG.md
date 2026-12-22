@@ -4,7 +4,29 @@ All notable changes to Mira are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## Mira forked for Claude Code
+
+Changes made by this fork on top of upstream 0.11.1 (commit `96f89e3`). Everything below this section is upstream history.
+
+### Added
+
+- Claude Code provider and review engine with a second check pass.
+- Review jobs with visible failures; pause and resume on usage limits.
+- GitHub polling, additional dashboard pages and a Compose setup.
+
+### Changed
+
+- Product renamed; default mention is now `@mira-fork`; new neutral mark.
+
+### Fixed
+
+- Merge-conflicted pull requests, the repository page on large repositories and partial indexes.
+
+### Removed
+
+- Upstream release, evaluation and benchmark workflows, deploy templates, screenshots and benchmark graphics.
+
+## Upstream [Unreleased]
 ### Added
 
 - **Operator instructions for every user-facing prompt.** `review.custom_instructions` takes free-form text of up to 4,000 characters — for example "Keep every comment, summary and reply concise and use a formal tone." — and Mira adds it as an "Operator Instructions" block to the review, security and dependency passes, the walkthrough, the PR-description and review summaries, `@mira` answers, thread replies, cross-PR overlap notes and fix verification. The block tells the model the instructions govern the language, tone and style of human-readable text and never JSON keys, response formats or code identifiers. It is appended to the per-request part of the prompt, so the cached instruction prefix is unaffected, and an empty value leaves every prompt byte-for-byte unchanged. Set it in `mira.yaml`, a repository `.mira.yaml` or the dashboard's global settings. Index summaries are internal and do not receive it.
