@@ -11,10 +11,13 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from mira.claude_code.checkout import Checkout
+    from mira.core.claude_reviewer import ClaudeReviewer
     from mira.core.git_snapshot import GitSnapshot
     from mira.llm.base import LLMProviderProtocol
 
 from mira.analysis.severity import classify_severity
+from mira.claude_code.errors import claude_error
 from mira.config import MiraConfig
 from mira.core.chunker import chunk_files
 from mira.core.context import expand_context
@@ -629,7 +632,10 @@ class ReviewEngine:
         dry_run: bool = False,
         indexing_llm: LLMProviderProtocol | None = None,
         security_llm: LLMProviderProtocol | None = None,
+        claude_reviewer: ClaudeReviewer | None = None,
     ) -> None:
+        # Set: Claude Code replaces the chunk review, security pass and self-critique.
+        self.claude_reviewer = claude_reviewer
         self.config = config
         self.llm = llm
         self.indexing_llm = indexing_llm or llm
@@ -647,8 +653,22 @@ class ReviewEngine:
         # Set once the PR itself says the review did not complete.
         self._failure_reported = False
 
+    @property
+    def engine_name(self) -> str:
+        return "claude_code" if self.claude_reviewer is not None else "builtin"
+
+    def _llms(self) -> tuple[object, ...]:
+        return self.llm, self.indexing_llm, self.security_llm, self.claude_reviewer
+
+    def _token_usage(self) -> dict:
+        usage = self.llm.usage
+        if self.claude_reviewer is None:
+            return usage
+        claude = self.claude_reviewer.usage
+        return {k: usage.get(k, 0) + claude.get(k, 0) for k in {*usage, *claude}}
+
     def _raise_if_usage_limited(self) -> None:
-        limit = _usage_limit(self.llm, self.indexing_llm, self.security_llm)
+        limit = _usage_limit(*self._llms())
         if limit is not None:
             raise limit
 
@@ -993,6 +1013,32 @@ class ReviewEngine:
             logger.warning("Overlap detection failed, continuing: %s", exc)
             return []
 
+    async def _verify_with_claude(
+        self,
+        comments: list[ReviewComment],
+        files: list,
+        checkout: Checkout,
+        audit: list[dict],
+        held_back: list[ReviewComment],
+    ) -> list[ReviewComment]:
+        """Keep what Claude confirms; scanner findings are facts and are not judged."""
+        assert self.claude_reviewer is not None
+        candidates = [c for c in comments if c.source_pass not in ("secrets", "osv")]
+        if not candidates:
+            return comments
+        verdicts = await self.claude_reviewer.verify(candidates, files, checkout)
+        dropped: set[int] = set()
+        for comment, verdict in zip(candidates, verdicts, strict=True):
+            audit.append(
+                _audit_drop(comment, "verify", f"{verdict.verdict}: {verdict.reason}")
+                | {"verdict": verdict.verdict, "evidence": f"{verdict.path}:{verdict.line}"}
+            )
+            if verdict.verdict != "confirmed":
+                dropped.add(id(comment))
+            if verdict.verdict == "uncertain":
+                held_back.append(comment)
+        return [c for c in comments if id(c) not in dropped]
+
     async def review_pr(self, pr_url: str) -> ReviewResult:
         """Fetch PR metadata, publish a check run, and run the review pipeline."""
         if not self.provider:
@@ -1003,7 +1049,13 @@ class ReviewEngine:
 
         run_id = await self._start_check(pr_info)
         try:
-            result = await self._review_pr(pr_info)
+            if self.claude_reviewer is not None and pr_info.platform != "github":
+                raise claude_error("claude_engine_unsupported")
+            try:
+                result = await self._review_pr(pr_info)
+            finally:
+                if self.claude_reviewer is not None:
+                    await self.claude_reviewer.close()
         except ReviewDeliveryError as exc:
             await self._finish_check(
                 pr_info, run_id, self._check_status_key(exc.result), exc.result
@@ -1288,7 +1340,7 @@ class ReviewEngine:
                 await _asyncio.wait([overlap_task])
             self._raise_if_usage_limited()
         except BaseException as exc:
-            limit = _usage_limit(self.llm, self.indexing_llm, self.security_llm)
+            limit = _usage_limit(*self._llms())
             if limit is None:
                 if isinstance(exc, Exception):
                     await _apply_resolutions()
@@ -1813,6 +1865,13 @@ class ReviewEngine:
         """
         import asyncio as _asyncio
 
+        claude = self.claude_reviewer
+        claude_pr: PRInfo | None = getattr(self, "_pr_info", None)
+        if claude is not None and (
+            claude_pr is None or claude_pr.platform != "github" or local_snapshot is not None
+        ):
+            raise claude_error("claude_engine_unsupported")
+
         # Parse the full diff (not just the priority-selected subset) so the
         # walkthrough can surface skipped files to the user.
         patch = parse_diff(diff_text)
@@ -1950,14 +2009,26 @@ class ReviewEngine:
                 logger.warning("Walkthrough generation failed, skipping: %s", exc)
                 return None
 
+        # Before any model call, so a failed download costs nothing.
+        checkout = None
+        if claude is not None and claude_pr is not None:
+            checkout = await claude.checkout(self.provider, claude_pr)
+
         python_source: tuple[SourceFetcher, set[str]] | None = None
         verify_python = (
-            self.config.review.python_call_verification and self.config.review.code_context
+            claude is None
+            and self.config.review.python_call_verification
+            and self.config.review.code_context
         )
 
         async def _build_context() -> str:
             nonlocal python_source
-            if local_snapshot is not None or not self.config.review.code_context:
+            # Claude Code reads the checkout itself; no index or JIT context for it.
+            if (
+                claude is not None
+                or local_snapshot is not None
+                or not self.config.review.code_context
+            ):
                 return ""
             try:
                 pr_info = getattr(self, "_pr_info", None)
@@ -2429,7 +2500,54 @@ class ReviewEngine:
                         )
                     )
 
-        review_task = _asyncio.gather(*[_review_chunk(i, c) for i, c in enumerate(chunks)])
+        claude_errors: list[Exception] = []
+
+        async def _claude_chunk(idx: int, chunk: ReviewChunk) -> _ChunkOutcome:
+            assert claude is not None and checkout is not None
+            from mira.core.claude_reviewer import ReviewContext
+
+            context = ReviewContext(
+                pr_title=pr_title,
+                pr_description=pr_description,
+                learned_rules=learned_rules,
+                custom_rules=custom_rules,
+                open_threads=base_existing,
+                resolved_threads=resolved_threads or [],
+                team_conventions=team_conventions,
+                file_history={
+                    f.path: file_history[f.path] for f in chunk.files if f.path in file_history
+                },
+                review_round=review_round,
+            )
+            raw = ""
+            async with semaphore:
+                try:
+                    raw = await claude.review(chunk.files, context, checkout)
+                    parsed = parse_llm_response(raw)
+                    return _ChunkOutcome(
+                        comments=convert_to_review_comments(
+                            parsed, valid_paths, diff_files=chunk.files
+                        ),
+                        key_issues=[
+                            KeyIssue(issue=ki.issue, path=ki.path, line=ki.line)
+                            for ki in parsed.key_issues
+                        ],
+                        summary=parsed.summary or "",
+                    )
+                except Exception as exc:
+                    logger.warning("Chunk %d/%d failed: %s", idx + 1, len(chunks), exc)
+                    claude_errors.append(exc)
+                    return _ChunkOutcome(
+                        failure=_chunk_failure(
+                            idx,
+                            chunk,
+                            f"review failed ({type(exc).__name__})",
+                            excerpt=raw or str(exc),
+                        )
+                    )
+
+        review_one = _review_chunk if claude is None else _claude_chunk
+        review_task = _asyncio.gather(*[review_one(i, c) for i, c in enumerate(chunks)])
         # Per-chunk executors (fresh per call) so each chunk gets its own
         # 50KB tool-output budget; one shared executor would let an early
         # chunk exhaust the budget and wedge later chunks.
@@ -2459,7 +2577,7 @@ class ReviewEngine:
                 max_hops=self.config.review.agentic_max_hops,
                 custom_instructions=self.config.review.custom_instructions,
             )
-            if self.config.review.security_pass
+            if self.config.review.security_pass and claude is None
             else _asyncio.sleep(0, result=[])
         )
 
@@ -2527,6 +2645,12 @@ class ReviewEngine:
         ) = await _asyncio.gather(
             review_task, security_task, dependency_task, osv_task, secrets_task
         )
+
+        if claude is not None:
+            self._raise_if_usage_limited()
+            # Nothing was reviewed: fail with the real cause.
+            if chunks and len(claude_errors) == len(chunks):
+                raise claude_errors[0]
 
         all_comments: list[ReviewComment] = []
         all_key_issues: list[KeyIssue] = []
@@ -2630,7 +2754,12 @@ class ReviewEngine:
         # the team's documented preferences so the critic doesn't strip
         # findings that enforce them as "style nits".
         critique_candidates = [c for c in final_comments if c.source_pass != SOURCE_PASS]
-        if critique_candidates and self.config.review.self_critique:
+        if claude is not None and checkout is not None:
+            # A failure here fails the review: unchecked findings are never posted.
+            final_comments = await self._verify_with_claude(
+                final_comments, filtered, checkout, audit, held_back
+            )
+        elif critique_candidates and self.config.review.self_critique:
             # A dependency finding can land on a manifest that lost the size
             # cull and so isn't in `filtered`. The critic grades on the hunk
             # covering a comment; with no hunk it reads as "unsupported" and
@@ -2724,7 +2853,7 @@ class ReviewEngine:
             summary=summary,
             pr_summary_block=pr_summary_block,
             reviewed_files=len(reviewed_paths),
-            token_usage=self.llm.usage,
+            token_usage=self._token_usage(),
             walkthrough=walkthrough,
             reviewed_paths=reviewed_paths,
             skipped_paths=skipped_paths_only,

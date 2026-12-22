@@ -13,6 +13,7 @@ from typing import Any
 
 from mira.claude_code.client import get_runner
 from mira.claude_code.errors import claude_error
+from mira.claude_code.outgoing import clean_text, clean_value
 from mira.claude_code.pause import raise_if_paused, set_pause
 from mira.claude_code.types import ClaudeRequest, ClaudeResult, ClaudeUsage, Runner
 from mira.config import ClaudeConfig, LLMConfig, load_config
@@ -113,6 +114,10 @@ class ClaudeCLIProvider:
             json_schema=schema,
             timeout_seconds=self.claude.timeout_seconds,
         )
+        return await self.send(request)
+
+    async def send(self, request: ClaudeRequest) -> ClaudeResult:
+        """Every Claude call: pause check, accounting and cleaning of what comes back."""
         try:
             raise_if_paused()
             result = await (self._runner or get_runner(self.claude)).run(request)
@@ -125,6 +130,7 @@ class ClaudeCLIProvider:
                 set_pause(exc.resets_at, str(getattr(exc, "params", {}).get("message") or exc))
             raise
         self._account(result.usage)
+        result.structured = clean_value(result.structured)
         return result
 
     async def complete(
@@ -143,10 +149,12 @@ class ClaudeCLIProvider:
         )
         result = await self._run(messages, instruction)
         if not json_mode:
-            return result.text.strip()
+            return clean_text(result.text.strip())
         try:
-            return CodexCLIProvider._extract_json_object(result.text)
-        except LLMError as exc:
+            found = CodexCLIProvider._extract_json_object(result.text)
+            # Cleaned after parsing, so escaped characters cannot slip through.
+            return json.dumps(clean_value(json.loads(found)))
+        except (LLMError, ValueError) as exc:
             # The safe text of that error holds no model output.
             raise claude_error("claude_malformed_output", detail="no JSON object") from exc
 
