@@ -11,7 +11,9 @@ from datetime import UTC
 import click
 
 from mira import __version__
+from mira.claude_code.settings import claude_config, engine_for
 from mira.config import load_config
+from mira.core.claude_reviewer import ClaudeReviewer
 from mira.core.engine import ReviewEngine
 from mira.core.git_snapshot import GitSnapshot
 from mira.exceptions import MiraError
@@ -247,6 +249,12 @@ def review(
                 f"Unknown provider type {provider_type!r}. Available providers: {available}"
             ) from err
 
+    reviewer = None
+    # A local review (--base) must not read the dashboard.
+    engine_name = engine_for(config) if use_dashboard else config.review.engine
+    if engine_name == "claude_code":
+        reviewer = ClaudeReviewer(claude_config(config) if use_dashboard else config.claude, config)
+
     engine = ReviewEngine(
         config=config,
         llm=llm,
@@ -254,6 +262,7 @@ def review(
         dry_run=dry_run,
         indexing_llm=indexing_llm,
         security_llm=security_llm,
+        claude_reviewer=reviewer,
     )
 
     try:

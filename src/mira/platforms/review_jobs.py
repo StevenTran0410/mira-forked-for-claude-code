@@ -10,6 +10,8 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from mira.claude_code.policy import Blocked, check_pr
+from mira.config import load_config
 from mira.core.engine import usage_limit_notice
 from mira.core.review_status import tracker as review_tracker
 from mira.dashboard.db import ReviewJob, redact
@@ -153,6 +155,50 @@ async def publish_skip_check(provider: Any, pr_info: PRInfo, reason: str) -> Non
     await _post_check(provider, pr_info, "neutral", "Code Review Skipped", reason)
 
 
+async def record_policy_skip(
+    provider: Any,
+    pr_info: PRInfo | None,
+    blocked: Blocked,
+    *,
+    platform: str,
+    owner: str,
+    repo: str,
+    number: int,
+    pr_url: str,
+    kind: str,
+    pr_title: str = "",
+    job_id: int | None = None,
+) -> None:
+    """A skipped job row and a neutral check; never a comment."""
+    logger.info("Claude not used for %s: %s", pr_url, blocked.code)
+    values: dict[str, Any] = {}
+    if pr_info is not None:
+        values = {"head_sha": pr_info.head_sha, "author": pr_info.author}
+        if pr_info.title or pr_title:
+            values["pr_title"] = pr_info.title or pr_title
+    if job_id is not None:
+        _finish(job_id, "skipped", blocked.code, blocked.reason, **values)
+    else:
+        try:
+            _db().create_review_job(
+                platform=platform,
+                owner=owner,
+                repo=repo,
+                pr_number=number,
+                pr_url=pr_url,
+                kind=kind,
+                state="skipped",
+                reason_code=blocked.code,
+                reason=blocked.reason,
+                finished_at=time.time(),
+                **values,
+            )
+        except Exception:
+            logger.warning("Could not record review job for %s", pr_url, exc_info=True)
+    if pr_info is not None:
+        await publish_skip_check(provider, pr_info, blocked.reason)
+
+
 def _wait_while_busy(
     job_id: int | None,
     *,
@@ -206,7 +252,7 @@ def _wait_while_busy(
 def _usage(engine: Any) -> dict[str, float]:
     llms = {
         id(llm): llm
-        for name in ("llm", "indexing_llm", "security_llm")
+        for name in ("llm", "indexing_llm", "security_llm", "claude_reviewer")
         if (llm := getattr(engine, name, None)) is not None
     }
     totals: dict[str, float] = dict.fromkeys(_USAGE_FIELDS, 0.0)
@@ -347,6 +393,7 @@ async def run_job(
     kind: str = "review",
     job_id: int | None = None,
     on_skip: SkipCallback = noop_skip,
+    actor: str | None = None,
 ) -> ReviewResult | None:
     """Run one engine review and record how it ended.
 
@@ -354,6 +401,53 @@ async def run_job(
     paused or failed; failures are reported here and do not propagate.
     """
     repo_full = f"{owner}/{repo}"
+    # Before the busy queue, so a refused request is never kept for later.
+    try:
+        blocked, pr_info = await check_pr(
+            load_config(),
+            provider,
+            platform=platform,
+            owner=owner,
+            repo=repo,
+            pr_url=pr_url,
+            actor=actor,
+        )
+    except Exception as exc:
+        logger.error("Could not check who may use Claude for %s", pr_url, exc_info=exc)
+        job_id = _start_row(
+            job_id,
+            platform=platform,
+            owner=owner,
+            repo=repo,
+            number=number,
+            pr_url=pr_url,
+            pr_title=pr_title,
+            kind=kind,
+        )
+        _finish(job_id, "failed", _reason_code(exc), f"{type(exc).__name__}: {exc}")
+        await _note_on_pr(
+            provider,
+            PRInfo("", "", "", "", pr_url, number, owner, repo, platform=platform),
+            f"*❌ Review failed: {_public_reason(exc)}. "
+            f"Comment `{_mention(bot_name)} review` to retry.*",
+        )
+        await _dispatch_failed(repo_full, pr_url, number, exc)
+        return None
+    if blocked:
+        await record_policy_skip(
+            provider,
+            pr_info,
+            blocked,
+            platform=platform,
+            owner=owner,
+            repo=repo,
+            number=number,
+            pr_url=pr_url,
+            kind=kind,
+            pr_title=pr_title,
+            job_id=job_id,
+        )
+        return None
     # Atomic claim so two concurrent webhooks don't stack runs.
     if not review_tracker.try_start(repo_full, number, pr_title, pr_url):
         on_skip(SkipReason.BUSY)
@@ -636,7 +730,12 @@ async def run_claimed_job(job: ReviewJob, bot_name: str) -> None:
         bot_name=bot_name,
         kind=job.kind,
         job_id=job.id,
-        make_engine=lambda: build_engine(provider, bot_name, only_paths=only_paths),
+        make_engine=lambda: build_engine(
+            provider,
+            bot_name,
+            only_paths=only_paths,
+            repo=(job.owner, job.repo, job.platform),
+        ),
     )
     if result is not None and job.kind == "review":
         await dispatch_completed(result, f"{job.owner}/{job.repo}", job.pr_url, job.pr_number)

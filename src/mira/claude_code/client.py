@@ -6,6 +6,7 @@ import os
 
 import httpx
 
+from mira.claude_code.checkout import default_checkout_dir
 from mira.claude_code.cli import LocalRunner
 from mira.claude_code.errors import claude_error
 from mira.claude_code.types import (
@@ -82,7 +83,7 @@ def local_runner(config: ClaudeConfig) -> LocalRunner:
         config.config_dir,
         config.auth_mode,
         config.concurrency,
-        config.checkout_dir,
+        config.checkout_dir or default_checkout_dir(),
     )
     if key not in _local:
         _local[key] = LocalRunner(*key)

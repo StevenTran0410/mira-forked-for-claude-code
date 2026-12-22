@@ -23,6 +23,8 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from mira.claude_code.checkout import sweep_stale
+from mira.config import load_config
 from mira.exceptions import ProviderError
 from mira.platforms.github.auth import GitHubAppAuth
 from mira.platforms.github.webhook import (
@@ -173,6 +175,7 @@ def create_app(
         )
 
         recover_interrupted()
+        sweep_stale(load_config().claude.checkout_dir)
         resume_task = asyncio.create_task(resume_loop(bot_name))
 
         yield

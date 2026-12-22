@@ -12,7 +12,10 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader
 
+from mira.claude_code.policy import check_pr, repo_engine
+from mira.claude_code.settings import claude_config, engine_for
 from mira.config import load_config
+from mira.core.claude_reviewer import ClaudeReviewer
 from mira.core.engine import ReviewEngine, usage_limit_notice
 from mira.core.review_status import tracker as review_tracker  # noqa: F401 - public here
 from mira.dashboard.db import redact
@@ -31,6 +34,7 @@ from mira.platforms.review_jobs import (
     dispatch_completed,
     publish_skip_check,
     record_permission_failure,
+    record_policy_skip,
     run_job,
 )
 from mira.platforms.webhook_skips import SkipCallback, SkipReason, noop_skip
@@ -108,11 +112,24 @@ def _help_message(bot_name: str) -> str:
 
 
 def build_engine(
-    provider: Any, bot_name: str, *, config: Any = None, only_paths: set[str] | None = None
+    provider: Any,
+    bot_name: str,
+    *,
+    config: Any = None,
+    only_paths: set[str] | None = None,
+    repo: tuple[str, str, str] | None = None,
 ) -> ReviewEngine:
     """Engine with per-purpose LLMs; ``only_paths`` makes it a review-rest run."""
     config = config or load_config()
+    # ``repo`` is (owner, repo, platform). Walkthrough and the other small calls stay on
+    # the configured llm provider under either engine.
+    reviewer = (
+        ClaudeReviewer(claude_config(config), config)
+        if engine_for(config, repo_engine(*repo) if repo else "") == "claude_code"
+        else None
+    )
     engine = ReviewEngine(
+        claude_reviewer=reviewer,
         config=config,
         llm=create_llm(llm_config_for("review", config.llm)),
         provider=provider,
@@ -179,7 +196,9 @@ async def run_pr_review(
         pr_title=pr_title,
         bot_name=bot_name,
         on_skip=on_skip,
-        make_engine=lambda: build_engine(provider, bot_name, config=config),
+        make_engine=lambda: build_engine(
+            provider, bot_name, config=config, repo=(owner, repo, platform)
+        ),
     )
     if result is None:
         return
@@ -289,16 +308,43 @@ async def run_pr_command(
             bot_name=bot_name,
             kind=command,
             on_skip=on_skip,
+            actor=actor,
             make_engine=lambda: build_engine(
-                provider, bot_name, config=config, only_paths=only_paths
+                provider,
+                bot_name,
+                config=config,
+                only_paths=only_paths,
+                repo=(owner, repo, platform),
             ),
         )
         return
 
     pr_info = None
     try:
+        blocked, pr_info = await check_pr(
+            config,
+            provider,
+            platform=platform,
+            owner=owner,
+            repo=repo,
+            pr_url=pr_url,
+            actor=actor,
+        )
+        if blocked:
+            await record_policy_skip(
+                provider,
+                pr_info,
+                blocked,
+                platform=platform,
+                owner=owner,
+                repo=repo,
+                number=number,
+                pr_url=pr_url,
+                kind=command,
+            )
+            return
         llm = create_llm(llm_config_for("review", config.llm))
-        pr_info = await provider.get_pr_info(pr_url)
+        pr_info = pr_info or await provider.get_pr_info(pr_url)
         diff_text = await provider.get_pr_diff(pr_info)
         messages = build_conversation_prompt(
             question=question,
@@ -360,6 +406,25 @@ async def run_thread_reply(
         repo=pr_info.repo,
         user_id=user_id,
     ):
+        return
+    try:
+        blocked, full_info = await check_pr(
+            config,
+            provider,
+            platform=platform,
+            owner=pr_info.owner,
+            repo=pr_info.repo,
+            pr_url=pr_info.url,
+            actor=actor,
+            pr_info=pr_info,
+        )
+    except Exception as exc:
+        logger.warning("Could not check who may use Claude: %s", redact(str(exc)))
+        return
+    if blocked:
+        logger.info("Thread reply on %s skipped: %s", pr_info.url, blocked.code)
+        if platform == "github" and full_info is not None:
+            await publish_skip_check(provider, full_info, blocked.reason)
         return
     llm = create_llm(llm_config_for("indexing", config.llm))
     prompt = _THREAD_REPLY_TEMPLATE.render(
@@ -534,10 +599,25 @@ async def run_pr_merged_learning(
                 config = load_config()
                 from mira.dashboard.models_config import llm_config_for
 
-                indexing_llm = create_llm(llm_config_for("indexing", config.llm))
-                llm_rules = await synthesize_from_human_reviews(
-                    store, indexing_llm, include_author_metadata=config.llm.include_author_metadata
+                # The other learning above needs no model and always runs.
+                blocked, _ = await check_pr(
+                    config,
+                    provider,
+                    platform=platform,
+                    owner=owner,
+                    repo=repo,
+                    pr_url=pr_url,
+                    pr_info=pr_info,
                 )
+                if blocked:
+                    logger.info("Rule synthesis on %s skipped: %s", pr_url, blocked.code)
+                else:
+                    indexing_llm = create_llm(llm_config_for("indexing", config.llm))
+                    llm_rules = await synthesize_from_human_reviews(
+                        store,
+                        indexing_llm,
+                        include_author_metadata=config.llm.include_author_metadata,
+                    )
             except Exception as exc:
                 logger.warning("LLM rule synthesis failed for %s: %s", pr_url, exc)
     finally:
