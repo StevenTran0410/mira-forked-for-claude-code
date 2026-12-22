@@ -686,9 +686,11 @@ class ReviewEngine:
             logger.warning("Failed to post walkthrough note: %s", exc)
 
     async def _skip_for_conflict(self, pr_info: PRInfo) -> ReviewResult:
+        # Forgejo's flag does not tell a conflict from "cannot merge yet".
+        conflicts = "possible merge conflicts" if pr_info.platform == "forgejo" else None
         reason = (
-            "Skipped: this pull request has merge conflicts and its diff is empty. "
-            f"Resolve the conflicts and comment `{self._mention()} review` to run the review."
+            f"Skipped: this pull request has {conflicts or 'merge conflicts'} and its diff is "
+            f"empty. Resolve the conflicts and comment `{self._mention()} review` to run the review."
         )
         if not self.dry_run:
             await self._upsert_walkthrough(pr_info, f"*⚠️ {reason}*")
@@ -883,8 +885,11 @@ class ReviewEngine:
     def _format_failure_notice(exc: BaseException) -> str:
         """Format a user-safe failure notice without model names or internal errors."""
         # ProviderError text carries raw transport errors, so only its class is shown.
-        safe = isinstance(exc, MiraError) and not isinstance(exc, ProviderError)
-        message = redact(exc.safe_message) if safe else type(exc).__name__
+        message = (
+            redact(exc.safe_message)
+            if isinstance(exc, MiraError) and not isinstance(exc, ProviderError)
+            else type(exc).__name__
+        )
         return (
             f"The code review failed to complete due to an unexpected error.\n\n"
             f"**Stage:** Code review\n"
@@ -1080,10 +1085,16 @@ class ReviewEngine:
 
         conflict_note = ""
         if not diff_text.strip():
+            # Thread verification may have hit the limit; the conflict note returns early.
+            self._raise_if_usage_limited()
             # The host computes mergeability lazily, and an empty diff may be a conflict.
+            pending: tuple[str, ...] = ("", "unknown")
+            if pr_info.platform == "forgejo":
+                # It also answers "not mergeable" while it is still checking.
+                pending += ("dirty",)
             for _ in range(_MERGEABLE_ATTEMPTS):
                 if pr_info.platform not in ("github", "forgejo") or (
-                    pr_info.mergeable_state not in ("", "unknown")
+                    pr_info.mergeable_state not in pending
                 ):
                     break
                 await _asyncio.sleep(_MERGEABLE_RETRY_DELAY)
@@ -1091,7 +1102,7 @@ class ReviewEngine:
                 pr_info.mergeable_state = fresh.mergeable_state
             if pr_info.mergeable_state == "dirty":
                 return await self._skip_for_conflict(pr_info)
-        elif pr_info.mergeable_state == "dirty":
+        elif pr_info.mergeable_state == "dirty" and pr_info.platform != "forgejo":
             conflict_note = (
                 "> ⚠️ This pull request has merge conflicts. The review covers the diff as "
                 "it is now; run it again after the conflicts are resolved."
@@ -1527,6 +1538,13 @@ class ReviewEngine:
                 await self._finalize_placeholder(pr_info, placeholder_id, reason)
         elif result.skipped_reason and not self.dry_run:
             await self._upsert_walkthrough(pr_info, f"*{result.skipped_reason}*")
+        elif (
+            result.failed_chunks
+            and len(result.failed_chunks) >= result.total_chunks
+            and not self.dry_run
+        ):
+            notice = self._format_chunk_failure_notice(result.failed_chunks)
+            await self._upsert_walkthrough(pr_info, f"**❌ Review failed**\n\n{notice}")
 
         if (
             self.config.review.pr_summary != "disable"
@@ -1741,7 +1759,8 @@ class ReviewEngine:
 
         # Anchor the SHA even on zero-finding rounds; without it round 2 has
         # nothing to compare against and falls back to a full review.
-        if pr_info.head_sha:
+        # Not when every chunk failed: that commit was never reviewed.
+        if pr_info.head_sha and coverage != "failed":
             try:
                 from mira.dashboard.api import _app_db
 

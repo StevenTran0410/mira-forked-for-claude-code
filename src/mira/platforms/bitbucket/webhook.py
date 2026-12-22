@@ -27,6 +27,7 @@ from urllib.parse import quote
 import httpx
 
 from mira.config import load_config
+from mira.dashboard.db import redact
 from mira.index.status import PUSH_INDEXABLE_STATUSES
 from mira.platforms import profiles
 from mira.platforms.auth import PlatformAuth
@@ -212,7 +213,7 @@ async def handle_bitbucket_pr(
                 "repo": f"{owner}/{repo_name}",
                 "pr_url": _pr_url(payload),
                 "number": number,
-                "error": str(exc),
+                "error": redact(str(exc)),
             },
         )
 

@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 3
 RESUME_INTERVAL = 30.0
+BUSY_DELAY = 60.0
 _CLOSED_STATES = frozenset({"closed", "merged", "declined", "superseded", "locked"})
 _USAGE_FIELDS = {
     "input_tokens": "prompt_tokens",
@@ -43,6 +44,7 @@ IndexRunner = Callable[[ReviewJob], Awaitable[None]]
 
 _provider_factories: dict[str, ProviderFactory] = {}
 _index_runner: IndexRunner | None = None
+_gave_up: list[ReviewJob] = []
 
 
 def register_provider_factory(platform: str, factory: ProviderFactory) -> None:
@@ -116,13 +118,98 @@ async def _note_on_pr(provider: Any, pr_info: PRInfo, text: str) -> None:
         logger.warning("Could not report on %s: %s", pr_info.url, redact(str(exc)))
 
 
+def _resume_time(limit: UsageLimitError) -> float:
+    # Never in the past, or the resume loop would claim the job again at once.
+    now = time.time()
+    return max(limit.resets_at or now + 1800, now + BUSY_DELAY)
+
+
+async def _post_check(
+    provider: Any, pr_info: PRInfo, conclusion: str, title: str, summary: str
+) -> None:
+    """A finished check run of its own, for outcomes decided outside an engine run."""
+    try:
+        run_id = await provider.start_check_run(
+            pr_info, title=title, summary=summary, details_url=pr_info.url
+        )
+        await provider.finish_check_run(pr_info, run_id, conclusion, title=title, summary=summary)
+    except Exception as exc:
+        logger.warning("Could not set a check on %s: %s", pr_info.url, exc)
+
+
+async def publish_skip_check(provider: Any, pr_info: PRInfo, reason: str) -> None:
+    """A policy skip shows as a neutral check on the head commit, never as a comment."""
+    if pr_info.platform != "github" or not pr_info.head_sha:
+        return
+    try:
+        jobs, _ = _db().list_review_jobs(
+            owner=pr_info.owner, repo=pr_info.repo, pr_number=pr_info.number, limit=200
+        )
+        # Neutral must not cover the real result of this commit.
+        if any(j.head_sha == pr_info.head_sha and j.state != "skipped" for j in jobs):
+            return
+    except Exception:
+        logger.warning("Could not read review jobs for %s", pr_info.url, exc_info=True)
+    await _post_check(provider, pr_info, "neutral", "Code Review Skipped", reason)
+
+
+def _wait_while_busy(
+    job_id: int | None,
+    *,
+    platform: str,
+    owner: str,
+    repo: str,
+    number: int,
+    pr_url: str,
+    pr_title: str,
+    kind: str,
+) -> None:
+    """Keep the request: one waiting row per PR, and waiting is not an attempt."""
+    try:
+        db = _db()
+        paused, _ = db.list_review_jobs(
+            state="paused", owner=owner, repo=repo, pr_number=number, limit=200
+        )
+        waiting = next(
+            (j for j in paused if j.platform == platform and j.reason_code == "busy"), None
+        )
+        values: dict[str, Any] = {
+            "state": "paused",
+            "reason_code": "busy",
+            "reason": "Waiting for the running review of this pull request.",
+            "resume_at": time.time() + BUSY_DELAY,
+            "finished_at": 0,
+        }
+        if waiting is not None:
+            if kind == "review":
+                values["kind"] = kind
+            db.update_review_job(waiting.id, **values)
+            _finish(job_id, "skipped", "superseded", "Another review of this request is waiting.")
+        elif job_id is not None:
+            attempts = db.get_review_job(job_id).attempts
+            db.update_review_job(job_id, attempts=max(attempts - 1, 0), **values)
+        else:
+            db.create_review_job(
+                platform=platform,
+                owner=owner,
+                repo=repo,
+                pr_number=number,
+                pr_url=pr_url,
+                pr_title=pr_title,
+                kind=kind,
+                **values,
+            )
+    except Exception:
+        logger.warning("Could not queue the review of %s", pr_url, exc_info=True)
+
+
 def _usage(engine: Any) -> dict[str, float]:
     llms = {
         id(llm): llm
         for name in ("llm", "indexing_llm", "security_llm")
         if (llm := getattr(engine, name, None)) is not None
     }
-    totals = dict.fromkeys(_USAGE_FIELDS, 0)
+    totals: dict[str, float] = dict.fromkeys(_USAGE_FIELDS, 0.0)
     for llm in llms.values():
         usage = getattr(llm, "usage", None)
         if not isinstance(usage, dict):
@@ -240,7 +327,7 @@ def _start_row(
                 attempts=1,
                 started_at=now,
             ).id
-        db.supersede_review_jobs(platform, owner, repo, number, job_id)
+        db.supersede_review_jobs(platform, owner, repo, number, job_id, kind)
     except Exception:
         logger.warning("Could not record review job for %s", pr_url, exc_info=True)
     return job_id
@@ -270,8 +357,17 @@ async def run_job(
     # Atomic claim so two concurrent webhooks don't stack runs.
     if not review_tracker.try_start(repo_full, number, pr_title, pr_url):
         on_skip(SkipReason.BUSY)
-        logger.info("Review already in progress for %s, skipping", pr_url)
-        _finish(job_id, "skipped", "superseded", "Another review of this request was running.")
+        logger.info("Review already in progress for %s, waiting", pr_url)
+        _wait_while_busy(
+            job_id,
+            platform=platform,
+            owner=owner,
+            repo=repo,
+            number=number,
+            pr_url=pr_url,
+            pr_title=pr_title,
+            kind=kind,
+        )
         return None
 
     job_id = _start_row(
@@ -310,7 +406,7 @@ async def run_job(
                 "paused",
                 "usage_limit",
                 notice,
-                resume_at=exc.resets_at or time.time() + 1800,
+                resume_at=_resume_time(exc),
                 **details,
             )
             if not reported:
@@ -400,6 +496,34 @@ def _waiting_index_job(platform: str, owner: str, repo: str) -> ReviewJob | None
     return next((j for j in jobs if j.kind == "index" and j.platform == platform), None)
 
 
+def record_permission_failure(
+    *,
+    platform: str,
+    owner: str,
+    repo: str,
+    number: int,
+    pr_url: str,
+    command: str,
+    exc: BaseException,
+) -> None:
+    """A lookup that failed is not a refusal, and the dashboard has to say which."""
+    try:
+        _db().create_review_job(
+            platform=platform,
+            owner=owner,
+            repo=repo,
+            pr_number=number,
+            pr_url=pr_url,
+            kind=command,
+            state="failed",
+            reason_code="permission_check_failed",
+            reason=f"Could not check permission: {type(exc).__name__}: {exc}",
+            finished_at=time.time(),
+        )
+    except Exception:
+        logger.warning("Could not record review job for %s", pr_url, exc_info=True)
+
+
 def enqueue_index_retry(
     platform: str, owner: str, repo: str, resume_at: float, reason: str
 ) -> int | None:
@@ -440,7 +564,7 @@ async def _run_index_job(job: ReviewJob) -> None:
             "paused",
             "usage_limit",
             exc.safe_message,
-            resume_at=exc.resets_at or time.time() + 1800,
+            resume_at=_resume_time(exc),
             attempts=0,
         )
     except Exception as exc:
@@ -489,6 +613,17 @@ async def run_claimed_job(job: ReviewJob, bot_name: str) -> None:
         _finish(job.id, "skipped", "pr_closed", reason)
         await _note_on_pr(provider, pr_info, f"*{reason}*")
         return
+    if (
+        pr_info is not None
+        and pr_info.head_sha
+        and job.reason_code == "busy"
+        and job.kind == "review"
+        and pr_info.head_sha
+        == _db().get_last_reviewed_sha(job.owner, job.repo, job.pr_number, platform=job.platform)
+    ):
+        reason = "The review that was running already covered this commit."
+        _finish(job.id, "skipped", "already_reviewed", reason, head_sha=pr_info.head_sha)
+        return
 
     result = await run_job(
         provider,
@@ -524,12 +659,40 @@ async def resume_once(bot_name: str, limit: int = 20) -> int:
 def recover_interrupted() -> None:
     """Call once at server start, before any new job is created."""
     try:
-        _db().requeue_interrupted(MAX_ATTEMPTS)
+        started = time.time()
+        db = _db()
+        db.requeue_interrupted(MAX_ATTEMPTS)
+        failed, _ = db.list_review_jobs(state="failed", limit=200)
+        _gave_up[:] = [
+            j for j in failed if j.reason_code == "interrupted" and j.finished_at >= started
+        ]
     except Exception:
         logger.warning("Could not recover interrupted review jobs", exc_info=True)
 
 
+async def report_interrupted(bot_name: str) -> None:
+    """Say on the PR that a review was given up after repeated restarts."""
+    while _gave_up:
+        job = _gave_up.pop()
+        factory = _provider_factories.get(job.platform)
+        if job.kind == "index" or factory is None:
+            continue
+        try:
+            provider = factory(job.owner, job.repo)
+            if inspect.isawaitable(provider):
+                provider = await provider
+            pr_info = await provider.get_pr_info(job.pr_url)
+            text = f"Review failed: {job.reason}"
+            await _note_on_pr(
+                provider, pr_info, f"*❌ {text} Comment `{_mention(bot_name)} review` to retry.*"
+            )
+            await _post_check(provider, pr_info, "failure", "Code Review Failed", text)
+        except Exception as exc:
+            logger.warning("Could not report on %s: %s", job.pr_url, exc)
+
+
 async def resume_loop(bot_name: str, interval: float = RESUME_INTERVAL) -> None:
+    await report_interrupted(bot_name)
     while True:
         try:
             await resume_once(bot_name)

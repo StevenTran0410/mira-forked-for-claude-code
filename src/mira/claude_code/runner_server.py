@@ -15,6 +15,7 @@ from mira.claude_code.errors import claude_error
 from mira.claude_code.types import ClaudeRequest, ClaudeResult, Runner
 from mira.config import load_config
 from mira.exceptions import ConfigError, LLMError, UsageLimitError
+from mira.redact import install_log_scrubber
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +58,7 @@ def create_runner_app(secret: str | None = None, runner: Runner | None = None) -
     secret = os.environ.get("MIRA_RUNNER_SECRET", "") if secret is None else secret
     if len(secret) < _MIN_SECRET:
         raise ConfigError(f"MIRA_RUNNER_SECRET must be at least {_MIN_SECRET} characters")
+    install_log_scrubber()
     runner = runner or local_runner(load_config(use_dashboard=False).claude)
     expected = f"Bearer {secret}".encode()
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)

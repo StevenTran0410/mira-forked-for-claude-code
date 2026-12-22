@@ -31,7 +31,7 @@ from mira.models import (
     UnresolvedThread,
 )
 from mira.platforms import profiles
-from mira.providers.base import CHECK_RUN_NAME, BaseProvider, CheckConclusion
+from mira.providers.base import CHECK_RUN_NAME, NOT_REVIEWED_TITLES, BaseProvider, CheckConclusion
 from mira.providers.formatting import format_comment_body, format_key_issues
 
 logger = logging.getLogger(__name__)
@@ -451,6 +451,8 @@ class ForgejoProvider(BaseProvider):
         # Forgejo's commit statuses accept success/failure/error | pending;
         # "neutral" (completed with warnings) renders as a success.
         state = {"success": "success", "failure": "failure", "neutral": "success"}[conclusion]
+        if title in NOT_REVIEWED_TITLES:
+            state = "warning"
         payload: dict[str, str] = {
             "state": state,
             "context": CHECK_RUN_NAME,

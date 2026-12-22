@@ -15,6 +15,7 @@ from functools import partial
 from typing import Any, Protocol
 
 from mira.config import load_config
+from mira.dashboard.db import redact
 from mira.index.indexer import _should_index
 from mira.index.status import PUSH_INDEXABLE_STATUSES
 from mira.index.store import IndexStore, rename_repo_index
@@ -29,6 +30,7 @@ from mira.platforms.handlers import (
     _RESUME_KEYWORDS,
     PAUSE_LABEL,
     _open_store,
+    classify_command,
     run_pr_command,
     run_pr_merged_learning,
     run_pr_review,
@@ -42,6 +44,7 @@ from mira.platforms.mentions import (
     mention_names,
     strip_mentions,
 )
+from mira.platforms.review_jobs import publish_skip_check, report_command_failure
 from mira.platforms.webhook_skips import SkipCallback, SkipReason, noop_skip, skip_recorder
 from mira.providers import create_provider
 
@@ -509,6 +512,10 @@ async def dispatch_github_event(
             on_skip(SkipReason.BOT)
             return "ignored"
 
+        def policy_skip(reason: SkipReason) -> None:
+            on_skip(reason)
+            background_tasks.add_task(handle_policy_skip, payload, app_auth, reason)
+
         # Opt out of per-push reviews: only open/reopen auto-review, later
         # commits wait for an explicit `@bot review` comment.
         if action == "synchronize" and not cfg.review.review_on_synchronize:
@@ -517,7 +524,7 @@ async def dispatch_github_event(
                 payload.get("repository", {}).get("full_name", "?"),
                 payload.get("pull_request", {}).get("number", 0),
             )
-            on_skip(SkipReason.SYNC)
+            policy_skip(SkipReason.SYNC)
             return "ignored"
 
         owner = payload.get("repository", {}).get("owner", {}).get("login", "?")
@@ -534,7 +541,7 @@ async def dispatch_github_event(
                 number,
                 sender,
             )
-            on_skip(reason)
+            policy_skip(reason)
             return "ignored"
 
         # Destination-branch gate: a deployment can scope auto-review to
@@ -549,19 +556,19 @@ async def dispatch_github_event(
                 number,
                 base_branch,
             )
-            on_skip(SkipReason.BASE_BRANCH)
+            policy_skip(SkipReason.BASE_BRANCH)
             return "ignored"
 
         names = mention_names(bot_name, await app_auth.get_bot_identity())
         pr_body = payload.get("pull_request", {}).get("body", "") or ""
         if any(re.search(rf"@{re.escape(n)}[ \t]+ignore\b", pr_body, re.IGNORECASE) for n in names):
             logger.info("PR ignored via @%s ignore in description", bot_name)
-            on_skip(SkipReason.IGNORE)
+            policy_skip(SkipReason.IGNORE)
             return "ignored"
         pr_labels = payload.get("pull_request", {}).get("labels", [])
         if any(lbl.get("name") == PAUSE_LABEL for lbl in pr_labels):
             logger.info("PR paused via %s label", PAUSE_LABEL)
-            on_skip(SkipReason.PAUSED)
+            policy_skip(SkipReason.PAUSED)
             return "paused"
         background_tasks.add_task(handle_pull_request, payload, app_auth, bot_name, on_skip=on_skip)
         return "processing"
@@ -647,6 +654,26 @@ async def dispatch_github_event(
     return "ignored"
 
 
+async def handle_policy_skip(
+    payload: dict[str, Any], app_auth: GitHubAppAuth, reason: SkipReason
+) -> None:
+    """Put a policy skip on the head commit; a failure here changes nothing else."""
+    try:
+        pr = payload["pull_request"]
+        owner = payload["repository"]["owner"]["login"]
+        repo = payload["repository"]["name"]
+        number = pr["number"]
+        url = f"https://github.com/{owner}/{repo}/pull/{number}"
+        info = PRInfo("", "", "", "", url, number, owner, repo, head_sha=pr["head"]["sha"])
+        installation_id = payload.get("installation", {}).get("id", 0)
+        provider = create_provider(
+            "github", partial(app_auth.get_installation_token, installation_id)
+        )
+        await publish_skip_check(provider, info, reason.value[1])
+    except Exception as exc:
+        logger.warning("Could not publish the skip check: %s", redact(str(exc)))
+
+
 async def handle_pull_request(
     payload: dict[str, Any],
     app_auth: GitHubAppAuth,
@@ -692,7 +719,7 @@ async def handle_pull_request(
 
             await dispatch_event(
                 REVIEW_FAILED,
-                {"repo": repo_full, "pr_url": pr_url, "number": number, "error": str(exc)},
+                {"repo": repo_full, "pr_url": pr_url, "number": number, "error": redact(str(exc))},
             )
 
 
@@ -704,6 +731,7 @@ async def handle_comment(
 ) -> None:
     """Handle an issue_comment event mentioning the bot."""
     installation_id: int = payload.get("installation", {}).get("id", 0)
+    provider = None
     try:
         comment_body: str = payload["comment"]["body"]
         comment_user: str = payload["comment"]["user"]["login"]
@@ -731,8 +759,20 @@ async def handle_comment(
             user_id=payload["comment"]["user"].get("id"),
             on_skip=on_skip,
         )
-    except Exception:
+    except Exception as exc:
         logger.exception("Error handling comment event")
+        if provider is not None:
+            await report_command_failure(
+                provider,
+                platform="github",
+                owner=owner,
+                repo=repo,
+                number=number,
+                pr_url=pr_url,
+                bot_name=bot_name,
+                command=classify_command(question, []),
+                exc=exc,
+            )
 
 
 async def handle_thread_reject(

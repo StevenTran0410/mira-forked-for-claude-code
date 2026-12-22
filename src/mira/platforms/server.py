@@ -38,6 +38,7 @@ from mira.platforms.review_jobs import (
     resume_loop,
 )
 from mira.providers import create_provider
+from mira.redact import install_log_scrubber
 
 logger = logging.getLogger(__name__)
 
@@ -187,6 +188,7 @@ def create_app(
         if not vuln_task.done():
             vuln_task.cancel()
 
+    install_log_scrubber()
     _register_provider_factories(app_auth, gitlab_auth, forgejo_auth, bitbucket_auth)
     auths = {"gitlab": gitlab_auth, "forgejo": forgejo_auth, "bitbucket": bitbucket_auth}
     register_index_runner(partial(resume_index, app_auth=app_auth, auths=auths))
