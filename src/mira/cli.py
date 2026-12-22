@@ -422,14 +422,22 @@ def serve(
         except Exception as exc:
             raise click.ClickException(f"Invalid --config file: {exc}") from exc
 
-    github_configured = bool(app_id and private_key and webhook_secret)
+    from mira.claude_code.settings import polling_config
+    from mira.config import load_config
+
+    webhook_secret = webhook_secret or None
+    config = load_config()
+    # Either source counts, so switching polling off in the dashboard cannot stop a
+    # deployment without a webhook secret from starting.
+    polling = config.polling.enabled or polling_config(config).enabled
+    github_configured = bool(app_id and private_key and (webhook_secret or polling))
     gitlab_configured = bool(gitlab_token and gitlab_webhook_secret)
     forgejo_configured = bool(forgejo_token and forgejo_webhook_secret)
     bitbucket_configured = bool(bitbucket_token and bitbucket_webhook_secret)
     if not (github_configured or gitlab_configured or forgejo_configured or bitbucket_configured):
         raise click.ClickException(
             "No platform configured. Provide GitHub App creds (--app-id, --private-key, "
-            "--webhook-secret), GitLab creds (--gitlab-token, --gitlab-webhook-secret), "
+            "--webhook-secret or MIRA_POLLING=1), GitLab creds (--gitlab-token, --gitlab-webhook-secret), "
             "Forgejo creds (--forgejo-token, --forgejo-webhook-secret) and/or Bitbucket "
             "creds (--bitbucket-token, --bitbucket-webhook-secret)."
         )
@@ -515,6 +523,18 @@ def serve(
         ]
         if on
     )
+    if github_configured:
+        current = polling_config(config)
+        if not current.enabled:
+            mode = "webhook (polling is off; it can be turned on in the dashboard)"
+        elif webhook_secret:
+            mode = f"webhook and polling every {current.interval_seconds}s"
+        else:
+            mode = (
+                f"polling every {current.interval_seconds}s "
+                "(no webhook secret, the webhook route answers 404)"
+            )
+        click.echo(f"GitHub mode: {mode}")
     click.echo(f"Starting Mira webhook server ({platforms}) on {host}:{port}")
     uvicorn.run(app, host=host, port=port)
 

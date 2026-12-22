@@ -9,7 +9,7 @@ import os
 from collections.abc import Generator
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -1430,6 +1430,21 @@ import mira.dashboard.routers.vulnerabilities  # noqa: E402,F401
 import mira.dashboard.routers.repos  # noqa: E402,F401
 import mira.dashboard.routers.review_jobs  # noqa: E402,F401
 # isort: on
+
+
+@router.get("/api/polling/status")
+def get_polling_status() -> dict[str, Any]:
+    """GitHub polling: the current setting plus what the running poller last did."""
+    from mira.claude_code.settings import polling_config
+    from mira.config import load_config
+    from mira.platforms.github.poller import runtime_status
+
+    config = polling_config(load_config())
+    return {
+        "enabled": config.enabled,
+        "interval_seconds": config.interval_seconds,
+        **runtime_status(),
+    }
 
 
 @router.get("/api/activity/{owner}/{repo}/{pr_number}", response_model=ActivityDetailModel)

@@ -25,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 
 from mira.exceptions import ProviderError
 from mira.platforms.github.auth import GitHubAppAuth
+from mira.platforms.github.poller import run_forever as run_github_poller
 from mira.platforms.github.webhook import (
     _verify_signature,
     backfill_missing_indexes,
@@ -95,7 +96,8 @@ def create_app(
     bitbucket_auth: Any = None,
     bitbucket_webhook_secret: str | None = None,
 ) -> FastAPI:
-    """Create the FastAPI app. GitHub (``app_auth`` + ``webhook_secret``) and
+    """Create the FastAPI app. GitHub (``app_auth``; its webhook route also needs
+    ``webhook_secret``, polling does not) and
     GitLab (``gitlab_auth`` + ``gitlab_webhook_secret``) routes each activate
     only when their creds are supplied, so a deployment can serve one or both.
     """
@@ -174,8 +176,18 @@ def create_app(
 
         recover_interrupted()
         resume_task = asyncio.create_task(resume_loop(bot_name))
+        # Runs even while polling is off, so the dashboard can turn it on.
+        poll_task = (
+            asyncio.create_task(run_github_poller(app_auth, bot_name))
+            if app_auth is not None
+            else None
+        )
 
         yield
+        if poll_task is not None:
+            poll_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await poll_task
         resume_task.cancel()
         with suppress(asyncio.CancelledError):
             await resume_task
