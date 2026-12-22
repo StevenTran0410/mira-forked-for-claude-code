@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from contextlib import nullcontext
 
 from fastapi import HTTPException, Request
 from pydantic import BaseModel
@@ -32,7 +31,6 @@ from mira.dashboard.api import (
     logger,
     router,
 )
-from mira.index.store import IndexingSuperseded, IndexStore
 
 
 async def _sync_platform_repos(
@@ -57,62 +55,18 @@ async def _register_and_index_repo(platform: str, env_token: str, body: BaseMode
     _api._app_db.register_repo(owner, repo, platform=platform)
 
     async def _index() -> None:
-        from mira.exceptions import UsageLimitError
-        from mira.index.indexer import IndexingRecoveryPending, index_repo
         from mira.platforms.fetch import EmptyRepoError, make_fetcher
-        from mira.platforms.index_handlers import incomplete_reason, publish_incomplete_index
+        from mira.platforms.index_handlers import index_registered_repo, queue_index_retry
 
-        store = None
-        run = None
         try:
-            store = IndexStore.open(owner, repo, platform=platform, allow_fallback=False)
-            run = store.claim_index_run()
-            with store.index_write(run):
-                _api._app_db.set_repo_status(owner, repo, "indexing", platform=platform)
-            await index_repo(
-                owner=owner,
-                repo=repo,
-                store=store,
-                fetcher=make_fetcher(platform, token),
-                run=run,
-                platform=platform,
+            await index_registered_repo(
+                _api._app_db, owner, repo, platform, make_fetcher(platform, token)
             )
-            with store.index_write(run):
-                _api._app_db.set_repo_status(
-                    owner,
-                    repo,
-                    "ready",
-                    files_indexed=len(store.all_paths()),
-                    bump_last_indexed=True,
-                    platform=platform,
-                )
-        except IndexingSuperseded:
-            logger.info("Indexing superseded for %s/%s", owner, repo)
+        except EmptyRepoError:
+            logger.info("%s/%s is empty", owner, repo)
         except Exception as exc:
-            try:
-                with store.index_write(run) if store is not None and run else nullcontext():
-                    if (
-                        isinstance(exc, (IndexingRecoveryPending, UsageLimitError))
-                        and store is not None
-                    ):
-                        status = "incomplete"
-                        publish_incomplete_index(
-                            _api._app_db, store, owner, repo, platform, incomplete_reason(exc)
-                        )
-                    else:
-                        status = "empty" if isinstance(exc, EmptyRepoError) else "failed"
-                        _api._app_db.set_repo_status(
-                            owner, repo, status, error=str(exc), platform=platform
-                        )
-                    if status == "failed":
-                        logger.exception(
-                            "%s indexing failed for %s/%s", platform.title(), owner, repo
-                        )
-            except IndexingSuperseded:
-                logger.info("Indexing superseded for %s/%s", owner, repo)
-        finally:
-            if store is not None:
-                store.close()
+            queue_index_retry(platform, owner, repo, exc)
+            logger.exception("%s indexing failed for %s/%s", platform.title(), owner, repo)
 
     asyncio.create_task(_index())
     return {"status": "indexing", "owner": owner, "repo": repo, "platform": platform}

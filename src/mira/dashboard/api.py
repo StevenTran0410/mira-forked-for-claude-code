@@ -570,7 +570,11 @@ async def _run_initial_indexing(default_mode: str) -> None:
     from mira.index.indexer import IndexingRecoveryPending, index_repo
     from mira.llm import create_llm
     from mira.platforms.fetch import EmptyRepoError, make_fetcher
-    from mira.platforms.index_handlers import incomplete_reason, publish_incomplete_index
+    from mira.platforms.index_handlers import (
+        incomplete_reason,
+        publish_incomplete_index,
+        queue_index_retry,
+    )
 
     try:
         config = load_config()
@@ -583,6 +587,7 @@ async def _run_initial_indexing(default_mode: str) -> None:
             _app_db.set_repo_status(r.owner, r.repo, "failed", error=str(exc), platform=r.platform)
         return
 
+    limited: UsageLimitError | None = None
     for repo_record in to_index:
         owner, repo, platform = repo_record.owner, repo_record.repo, repo_record.platform
         full_name = f"{owner}/{repo}"
@@ -601,7 +606,16 @@ async def _run_initial_indexing(default_mode: str) -> None:
         job = None
         try:
             store = IndexStore.open(owner, repo, platform=platform, allow_fallback=False)
+            # The claim marks the store pending, so a push before the retry reconciles.
             run = store.claim_index_run()
+            if limited is not None:
+                # Do not start more repos; queue them behind the same reset.
+                with store.index_write(run):
+                    publish_incomplete_index(
+                        _app_db, store, owner, repo, platform, incomplete_reason(limited)
+                    )
+                queue_index_retry(platform, owner, repo, limited)
+                continue
             with store.index_write(run):
                 _app_db.set_repo_status(owner, repo, "indexing", platform=platform)
                 job = tracker.start(full_name)
@@ -642,6 +656,9 @@ async def _run_initial_indexing(default_mode: str) -> None:
                         publish_incomplete_index(
                             _app_db, store, owner, repo, platform, incomplete_reason(exc)
                         )
+                        if isinstance(exc, UsageLimitError):
+                            limited = exc
+                            queue_index_retry(platform, owner, repo, exc)
                     else:
                         status = "empty" if isinstance(exc, EmptyRepoError) else "failed"
                         _app_db.set_repo_status(

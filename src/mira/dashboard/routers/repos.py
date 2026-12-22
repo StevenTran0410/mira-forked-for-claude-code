@@ -490,7 +490,11 @@ async def trigger_index(owner: str, repo: str, request: Request, full: bool = Fa
     from mira.exceptions import UsageLimitError
     from mira.index.indexer import IndexingCancelled, IndexingRecoveryPending, index_repo
     from mira.llm import create_llm
-    from mira.platforms.index_handlers import incomplete_reason, publish_incomplete_index
+    from mira.platforms.index_handlers import (
+        incomplete_reason,
+        publish_incomplete_index,
+        queue_index_retry,
+    )
 
     async def _do_index() -> None:
         store = None
@@ -557,6 +561,7 @@ async def trigger_index(owner: str, repo: str, request: Request, full: bool = Fa
                     ):
                         reason = incomplete_reason(exc)
                         publish_incomplete_index(_api._app_db, store, owner, repo, platform, reason)
+                        queue_index_retry(platform, owner, repo, exc)
                         tracker.fail(full_name, reason, expected=job)
                     elif isinstance(exc, EmptyRepoError):
                         _api._app_db.set_repo_status(

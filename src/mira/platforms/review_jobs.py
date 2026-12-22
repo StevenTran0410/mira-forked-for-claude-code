@@ -395,17 +395,20 @@ async def report_command_failure(
         logger.warning("Could not report on %s: %s", pr_url, redact(str(post_exc)))
 
 
+def _waiting_index_job(platform: str, owner: str, repo: str) -> ReviewJob | None:
+    jobs, _ = _db().list_review_jobs(state="paused", owner=owner, repo=repo, pr_number=0)
+    return next((j for j in jobs if j.kind == "index" and j.platform == platform), None)
+
+
 def enqueue_index_retry(
     platform: str, owner: str, repo: str, resume_at: float, reason: str
 ) -> int | None:
     """Queue indexing to run again after ``resume_at``; one waiting row per repo."""
     try:
         db = _db()
-        waiting, _ = db.list_review_jobs(state="paused", owner=owner, repo=repo, pr_number=0)
-        for job in waiting:
-            if job.kind == "index" and job.platform == platform:
-                db.update_review_job(job.id, resume_at=resume_at, reason=reason)
-                return job.id
+        if waiting := _waiting_index_job(platform, owner, repo):
+            db.update_review_job(waiting.id, resume_at=resume_at, reason=reason)
+            return waiting.id
         return db.create_review_job(
             platform=platform,
             owner=owner,
@@ -428,6 +431,10 @@ async def _run_index_job(job: ReviewJob) -> None:
     try:
         await _index_runner(job)
     except UsageLimitError as exc:
+        # A push may have queued its own retry meanwhile; one waiting row is enough.
+        if _waiting_index_job(job.platform, job.owner, job.repo):
+            _finish(job.id, "skipped", "superseded", "A newer indexing retry is waiting.")
+            return
         _finish(
             job.id,
             "paused",

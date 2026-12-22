@@ -30,9 +30,10 @@ from mira.platforms.github.webhook import (
     backfill_missing_indexes,
     dispatch_github_event,
 )
-from mira.platforms.index_handlers import reconcile_repo_index_statuses
+from mira.platforms.index_handlers import reconcile_repo_index_statuses, resume_index
 from mira.platforms.review_jobs import (
     recover_interrupted,
+    register_index_runner,
     register_provider_factory,
     resume_loop,
 )
@@ -187,6 +188,8 @@ def create_app(
             vuln_task.cancel()
 
     _register_provider_factories(app_auth, gitlab_auth, forgejo_auth, bitbucket_auth)
+    auths = {"gitlab": gitlab_auth, "forgejo": forgejo_auth, "bitbucket": bitbucket_auth}
+    register_index_runner(partial(resume_index, app_auth=app_auth, auths=auths))
 
     app = FastAPI(title="Mira", lifespan=lifespan)
 
