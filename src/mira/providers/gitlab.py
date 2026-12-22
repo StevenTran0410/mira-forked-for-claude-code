@@ -172,6 +172,7 @@ class GitLabProvider(BaseProvider):
             author_avatar_url=avatar_url if isinstance(avatar_url, str) else "",
             platform="gitlab",
             state=str(mr.get("state") or "").lower(),
+            labels=[str(label) for label in mr.get("labels") or []],
         )
 
     async def get_repo_permission(
