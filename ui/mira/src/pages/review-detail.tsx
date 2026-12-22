@@ -67,7 +67,8 @@ function ReviewDetail({ id }: { id: string }) {
     load()
   }, [load])
 
-  const live = job?.state === "running" || job?.state === "queued"
+  // A paused job resumes by itself.
+  const live = ["running", "queued", "paused"].includes(job?.state ?? "")
   useEffect(() => {
     if (!live) return
     const timer = setInterval(load, 5000)

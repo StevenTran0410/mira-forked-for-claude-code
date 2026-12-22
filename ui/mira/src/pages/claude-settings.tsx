@@ -561,7 +561,7 @@ function LastPoll({ githubApp }: { githubApp: boolean }) {
       {!githubApp && (
         <p>Polling needs GitHub App credentials, which are not configured.</p>
       )}
-      {poll?.last_round_at ? (
+      {!poll ? null : poll.last_round_at ? (
         <p>
           Last poll <Time at={poll.last_round_at} />: {poll.repos_watched}{" "}
           {poll.repos_watched === 1 ? "repository" : "repositories"}
