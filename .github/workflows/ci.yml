@@ -46,6 +46,9 @@ jobs:
       - name: Test
         run: uv run pytest tests/ -v --ignore=tests/evals --ignore=tests/test_integration.py
 
+      - name: Simulated end-to-end run
+        run: uv run pytest tests/test_simulation.py -m simulation -s
+
   ui:
     runs-on: ubuntu-latest
     defaults:
