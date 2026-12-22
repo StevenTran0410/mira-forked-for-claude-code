@@ -183,6 +183,8 @@ def _strip_tarball(
                 try:
                     out[parts[1]] = f.read().decode("utf-8")
                 except UnicodeDecodeError:
+                    # Would fail the same way on every run: left out on purpose.
+                    out.excluded_paths.add(rel_path)
                     continue
     except (tarfile.TarError, OSError) as exc:
         logger.warning("Tarball extract failed for %s: %s", label, exc)
@@ -531,7 +533,7 @@ class ForgejoRepoFetcher:
                     resp.raise_for_status()
                     data = resp.json()
                     raw = data["content"]
-                    return base64.b64decode(raw).decode("utf-8")
+                    return base64.b64decode(raw).decode("utf-8", errors="replace")
             except Exception as exc:
                 logger.warning("Failed to fetch %s: %s", path, exc)
                 return None
