@@ -234,7 +234,7 @@ def _usage(engine: Any) -> dict[str, float]:
         for name in ("llm", "indexing_llm", "security_llm")
         if (llm := getattr(engine, name, None)) is not None
     }
-    totals = dict.fromkeys(_USAGE_FIELDS, 0)
+    totals: dict[str, float] = dict.fromkeys(_USAGE_FIELDS, 0.0)
     for llm in llms.values():
         usage = getattr(llm, "usage", None)
         if not isinstance(usage, dict):

@@ -885,8 +885,11 @@ class ReviewEngine:
     def _format_failure_notice(exc: BaseException) -> str:
         """Format a user-safe failure notice without model names or internal errors."""
         # ProviderError text carries raw transport errors, so only its class is shown.
-        safe = isinstance(exc, MiraError) and not isinstance(exc, ProviderError)
-        message = redact(exc.safe_message) if safe else type(exc).__name__
+        message = (
+            redact(exc.safe_message)
+            if isinstance(exc, MiraError) and not isinstance(exc, ProviderError)
+            else type(exc).__name__
+        )
         return (
             f"The code review failed to complete due to an unexpected error.\n\n"
             f"**Stage:** Code review\n"
@@ -1085,7 +1088,7 @@ class ReviewEngine:
             # Thread verification may have hit the limit; the conflict note returns early.
             self._raise_if_usage_limited()
             # The host computes mergeability lazily, and an empty diff may be a conflict.
-            pending = ("", "unknown")
+            pending: tuple[str, ...] = ("", "unknown")
             if pr_info.platform == "forgejo":
                 # It also answers "not mergeable" while it is still checking.
                 pending += ("dirty",)
