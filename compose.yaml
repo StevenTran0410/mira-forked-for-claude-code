@@ -17,6 +17,8 @@ services:
       MIRA_CLAUDE_RUNNER_URL: http://runner:8100
       MIRA_CLAUDE_AUTH: &claude-auth ${MIRA_CLAUDE_AUTH:-subscription}
       MIRA_RUNNER_SECRET: &runner-secret ${MIRA_RUNNER_SECRET:?set MIRA_RUNNER_SECRET in .env}
+      # env_file would hand it over too, and only the runner calls Claude.
+      ANTHROPIC_API_KEY: ""
     secrets:
       - github_app_key
     volumes:

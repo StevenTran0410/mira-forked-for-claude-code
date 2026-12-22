@@ -171,7 +171,7 @@ An admin can use **Resume now** under Settings > Claude Code.
 
 ## Costs and usage
 
-**Reviews** shows tokens and a cost estimate, per job and for the selected period. In subscription
+**Reviews** shows tokens and a cost estimate, per job and for the last 24 hours, 7 days and 30 days. In subscription
 mode the estimate is what the CLI reports, not a bill. With an API key, the Anthropic Console is the
 authority on what you pay.
 
@@ -227,7 +227,7 @@ Logs: `docker compose logs server` and `docker compose logs runner`.
 | Claude is paused on the usage limit | Wait, or press **Resume now**. |
 | No GitHub account is set for the Claude subscription | Step 6. |
 | Only pull requests and commands of the configured GitHub account are served | Expected in subscription mode for other authors. Use API key mode for them. |
-| The Claude runner's auth mode differs from the server's | Set `MIRA_CLAUDE_AUTH` once in `.env` and `docker compose up -d`. |
+| The Claude runner and the server use different auth modes | Set `MIRA_CLAUDE_AUTH` once in `.env` and `docker compose up -d`. |
 | The repository checkout could not be opened | Server and runner must share the `checkouts` volume; do not replace it in one service only. |
 | The repository checkout could not be prepared | See the job details: Contents permission, a force-pushed commit, or a full disk. |
 | Claude Code timed out / reached its turn limit | Raise the timeout or turn limit under Settings > Claude Code, or split the pull request. |
@@ -262,5 +262,6 @@ Limits you should know:
   reach the server's port and your network. Add an egress filter if that matters to you.
 - The posted comment is a way out for anything the model can read. The redactor does not catch
   everything. Prefer private repositories and pull requests you trust.
-- The server holds the GitHub key and the database password, and receives all of `.env`.
+- The server holds the GitHub key and the database password, and receives everything in `.env`
+  except `ANTHROPIC_API_KEY`.
 - Anyone who can run Docker on this machine can read the volumes, including the CLI login.

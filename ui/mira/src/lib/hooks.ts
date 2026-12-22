@@ -1,3 +1,4 @@
+// Modified by the Mira forked for Claude Code project; see NOTICE.
 import { PRODUCT_NAME, SHORT_NAME } from "@/lib/branding"
 import { useEffect, useState } from "react"
 

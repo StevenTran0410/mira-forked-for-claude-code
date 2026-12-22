@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 # The server: dashboard, webhook route and poller. Claude Code is not in this image.
 
 # ── Stage 1: build the React UI ───────────────────────────────────

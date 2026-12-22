@@ -1,3 +1,4 @@
+// Modified by the Mira forked for Claude Code project; see NOTICE.
 // Shared API response/request types. Re-exported from `lib/api.ts`, so
 // `import { RepoListItem } from "@/lib/api"` continues to work.
 

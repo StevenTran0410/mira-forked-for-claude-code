@@ -1,3 +1,4 @@
+<!-- Modified by the Mira forked for Claude Code project; see NOTICE. -->
 # Features
 
 Mira forked for Claude Code is a self-hostable, open-source AI code reviewer. The list below is inherited from upstream Mira; what this fork adds is listed in the [README](README.md). The project is licensed under [Apache 2.0](LICENSE).

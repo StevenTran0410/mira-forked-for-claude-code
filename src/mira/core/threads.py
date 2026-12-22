@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Resolve and verify PR review threads filed in earlier rounds."""
 
 from __future__ import annotations

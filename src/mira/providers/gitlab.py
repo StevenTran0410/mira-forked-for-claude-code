@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """GitLab provider using the REST v4 API.
 
 Mirrors GitHubProvider but speaks GitLab: merge requests instead of pull

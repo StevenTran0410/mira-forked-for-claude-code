@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """SQLite-backed storage for file summaries. One DB per repo."""
 
 from __future__ import annotations

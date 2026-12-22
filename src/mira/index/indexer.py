@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """LLM-based file summarization pipeline for building the codebase index."""
 
 from __future__ import annotations

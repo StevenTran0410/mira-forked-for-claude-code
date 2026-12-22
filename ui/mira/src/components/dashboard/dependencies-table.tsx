@@ -1,3 +1,4 @@
+// Modified by the Mira forked for Claude Code project; see NOTICE.
 import { SHORT_NAME } from "@/lib/branding"
 import { ChevronRight, ShieldAlert, Search } from "lucide-react"
 import { Fragment, useMemo, useState } from "react"

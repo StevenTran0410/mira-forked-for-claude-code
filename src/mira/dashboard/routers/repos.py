@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Dashboard repos routes"""
 
 from __future__ import annotations

@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """FastAPI dashboard API for the Mira UI."""
 
 from __future__ import annotations

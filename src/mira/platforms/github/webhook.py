@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """GitHub webhook: signature check, event dispatch, and GitHub-specific
 handlers (PRs, comments, installations, push indexing)."""
 

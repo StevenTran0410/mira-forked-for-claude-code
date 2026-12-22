@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Tests for webhook event handlers."""
 
 from __future__ import annotations

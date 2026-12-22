@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """In-memory indexing status tracker."""
 
 from __future__ import annotations

@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Provider-profile registry — per-provider quirks for the OpenAI-compatible client.
 
 Backed by ``providers.json``. A profile captures what Mira used to special-case

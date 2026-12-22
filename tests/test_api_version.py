@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """/api/version exposes bot_name so the dashboard can show the real @mention
 (persisted by `mira serve`) instead of a hardcoded placeholder."""
 

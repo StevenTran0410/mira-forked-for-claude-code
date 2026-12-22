@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Interactive play harness for Mira's learning loop.
 
 Run a learning scenario end-to-end with real LLM calls — no GitHub required.

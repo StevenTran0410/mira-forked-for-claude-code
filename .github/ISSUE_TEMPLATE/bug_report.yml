@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 name: Bug report
 description: Something is broken or behaving unexpectedly.
 labels: ["bug"]

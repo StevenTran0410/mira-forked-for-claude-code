@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """The blast-radius badge is public (GitHub embeds it in READMEs), so it must
 not reveal a private repo's structure, or a private repo's name, to the
 anonymous web — while a signed-in dashboard user still sees everything."""

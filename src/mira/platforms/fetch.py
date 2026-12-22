@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Repo content fetching for the indexer, per platform.
 
 Indexing operates on a whole repo (tree, file contents, tarball) with no PR in

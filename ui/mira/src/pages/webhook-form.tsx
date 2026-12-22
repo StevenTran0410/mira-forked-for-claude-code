@@ -1,3 +1,4 @@
+// Modified by the Mira forked for Claude Code project; see NOTICE.
 import { SHORT_NAME } from "@/lib/branding"
 import { ChevronLeft, Loader2, Send, Trash2 } from "lucide-react"
 import { useEffect, useState } from "react"

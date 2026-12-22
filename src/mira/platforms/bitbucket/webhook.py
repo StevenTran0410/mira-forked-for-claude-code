@@ -1,3 +1,4 @@
+# Modified by the Mira forked for Claude Code project; see NOTICE.
 """Bitbucket Cloud webhook handling: HMAC-SHA256 signature verification, event
 normalization, handlers.
 
