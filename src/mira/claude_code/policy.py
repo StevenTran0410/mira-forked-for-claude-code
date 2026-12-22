@@ -68,6 +68,16 @@ def claude_is_used(config: MiraConfig, owner: str, repo: str, platform: str = "g
     )
 
 
+def only_author(config: MiraConfig) -> str | None:
+    """The one login whose pull requests the llm provider may read; None when unlimited."""
+    if config.llm.provider not in _CLAUDE_PROVIDERS:
+        return None
+    claude = claude_config(config)
+    if claude.auth_mode == "api_key":
+        return None
+    return claude.account.strip().casefold()
+
+
 async def check_pr(
     config: MiraConfig,
     provider: Any,

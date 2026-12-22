@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
 from mira.analysis.severity import classify_severity
 from mira.claude_code.errors import claude_error
+from mira.claude_code.policy import only_author
 from mira.config import MiraConfig
 from mira.core.chunker import chunk_files
 from mira.core.context import expand_context
@@ -998,6 +999,9 @@ class ReviewEngine:
                     and not c.draft
                     and c.author.removesuffix("[bot]").lower() != bot
                 ]
+                # On a subscription, other people's pull requests never reach Claude.
+                if (owner := only_author(self.config)) is not None:
+                    candidates = [c for c in candidates if c.author.casefold() == owner]
                 if not candidates:
                     return []
 
