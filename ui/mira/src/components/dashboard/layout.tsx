@@ -9,6 +9,7 @@ import {
   GitFork,
   KeyRound,
   LayoutDashboard,
+  ListChecks,
   LogOut,
   Moon,
   Package,
@@ -19,7 +20,7 @@ import {
   Users2,
 } from "lucide-react"
 import { useEffect, useState } from "react"
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router"
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router"
 
 import { useTheme } from "@/components/theme-provider"
 import { api } from "@/lib/api"
@@ -72,6 +73,7 @@ import { UserAvatar } from "@/components/ui/user-avatar"
 const navItems = [
   { to: "/", icon: LayoutDashboard, label: "Dashboard" },
   { to: "/activity", icon: Activity, label: "Activity" },
+  { to: "/reviews", icon: ListChecks, label: "Reviews" },
   { to: "/repos", icon: Database, label: "Repositories" },
   { to: "/contributors", icon: Users2, label: "Reviewers", adminOnly: true },
   { to: "/packages", icon: Package, label: "Packages" },
@@ -87,11 +89,14 @@ const navItems = [
 const settingsSubItems = [
   { to: "/settings/models", label: "Models" },
   { to: "/settings/review", label: "Review" },
+  { to: "/settings/claude", label: "Claude Code" },
   { to: "/settings/webhooks", label: "Webhooks" },
 ]
 
 const PAGE_LABELS: Record<string, string> = {
   activity: "Activity",
+  reviews: "Reviews",
+  claude: "Claude Code",
   repos: "Repositories",
   contributors: "Reviewers",
   packages: "Packages",
@@ -158,6 +163,7 @@ function AppBreadcrumb() {
       if (part === "new") return "New"
       return webhookName || "Webhook"
     }
+    if (parts[0] === "reviews" && i === 1) return `#${part}`
     return PAGE_LABELS[part] || decodeURIComponent(part)
   }
 
@@ -226,7 +232,7 @@ export function DashboardLayout() {
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton size="lg" asChild>
-                <a href="/">
+                <Link to="/">
                   <div className="flex aspect-square size-8 items-center justify-center">
                     <img src="/logo.svg" alt="" className="size-7" />
                   </div>
@@ -238,7 +244,7 @@ export function DashboardLayout() {
                       </span>
                     )}
                   </div>
-                </a>
+                </Link>
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>

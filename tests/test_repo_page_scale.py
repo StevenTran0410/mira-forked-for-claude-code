@@ -49,7 +49,12 @@ def statements(tmp_path, monkeypatch):
     store.close()
 
     record = SimpleNamespace(
-        platform="github", private=False, last_indexed_at=0, status="ready", base_branch_policy=""
+        platform="github",
+        private=False,
+        last_indexed_at=0,
+        status="ready",
+        error="",
+        base_branch_policy="",
     )
     app_db = Mock()
     app_db.get_repo_any_platform.return_value = [record]

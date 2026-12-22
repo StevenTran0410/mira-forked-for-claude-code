@@ -20,7 +20,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
-import { useParams } from "react-router"
+import { Link, Navigate, useParams } from "react-router"
 
 import { api } from "@/lib/api"
 import type { IndexingTemperature } from "@/lib/api/settings"
@@ -160,8 +160,14 @@ export function SettingsPage() {
     )
   }
 
-  const httpBackend =
-    modelsLoaded && backend !== "bedrock" && backend !== "codex-cli"
+  if (section !== "models" && section !== "review") {
+    return <Navigate to="/settings/models" replace />
+  }
+
+  // The CLI backends have no endpoint to configure.
+  const claudeCli = backend === "claude-cli"
+  const cliBackend = claudeCli || backend === "codex-cli"
+  const httpBackend = modelsLoaded && backend !== "bedrock" && !cliBackend
 
   const saveModels = async () => {
     if (!modelsLoaded) return
@@ -221,7 +227,10 @@ export function SettingsPage() {
     // a reset clicked while the PUT is in flight belongs to the next one.
     const savedResets = resetFields
     try {
-      const body: Record<string, Record<string, number | boolean | string | string[]>> = {}
+      const body: Record<
+        string,
+        Record<string, number | boolean | string | string[]>
+      > = {}
       if (Object.keys(overrides.filter).length > 0)
         body.filter = overrides.filter
       if (Object.keys(overrides.review).length > 0)
@@ -409,7 +418,9 @@ export function SettingsPage() {
     description: string
   ) => {
     const fieldKey = `${section}.${key}`
-    const eff = (effective?.[section] as Record<string, unknown> | undefined)?.[key]
+    const eff = (effective?.[section] as Record<string, unknown> | undefined)?.[
+      key
+    ]
     const override = overrides[section][key]
     const overridden = override !== undefined
     const committed = Array.isArray(override)
@@ -422,8 +433,7 @@ export function SettingsPage() {
     // Distinguishes "override deleted locally, not yet saved" from a value
     // that simply comes from config: only the former needs the pending hint,
     // because `effective` still contains the persisted override until Save.
-    const resetPending =
-      !draft && !overridden && resetFields.has(fieldKey)
+    const resetPending = !draft && !overridden && resetFields.has(fieldKey)
     const error = fieldErrors[fieldKey]
 
     const commit = () => {
@@ -626,13 +636,27 @@ export function SettingsPage() {
               Choose models for indexing and PR reviews
               {backend &&
                 ` — listed from ${
-                  { openrouter: "OpenRouter", bedrock: "AWS Bedrock" }[
-                    backend
-                  ] ?? "your configured endpoint"
+                  {
+                    openrouter: "OpenRouter",
+                    bedrock: "AWS Bedrock",
+                    "claude-cli": "Claude Code",
+                    "codex-cli": "Codex CLI",
+                  }[backend] ?? "your configured endpoint"
                 }`}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
+            {claudeCli && (
+              <p className="rounded-md border p-3 text-xs">
+                These models run through Claude Code and are used for indexing,
+                summaries, commands and reviews by the built-in engine. Reviews
+                by the Claude Code engine use the models in{" "}
+                <Link to="/settings/claude" className="underline">
+                  Settings, Claude Code
+                </Link>
+                .
+              </p>
+            )}
             <div className="space-y-2">
               <label className="text-sm font-medium">Indexing Model</label>
               <ModelCombobox
@@ -763,13 +787,12 @@ export function SettingsPage() {
                 </SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground">
-                Extended reasoning budget for reviews — improves depth on
-                capable models at the cost of latency and tokens. Works on
-                OpenRouter and Bedrock (Claude); on other endpoints it's skipped
-                automatically when unsupported.
+                {claudeCli
+                  ? "Passed to Claude Code as the effort level for reviews by the built-in engine. Off leaves the CLI default."
+                  : "Extended reasoning budget for reviews — improves depth on capable models at the cost of latency and tokens. Works on OpenRouter and Bedrock (Claude); on other endpoints it's skipped automatically when unsupported."}
               </p>
             </div>
-            {backend !== "bedrock" && (
+            {backend !== "bedrock" && !cliBackend && (
               <div className="space-y-2">
                 <label className="text-sm font-medium">API Protocol</label>
                 <Select value={apiStyle} onValueChange={setApiStyle}>

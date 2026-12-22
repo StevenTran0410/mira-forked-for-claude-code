@@ -156,6 +156,8 @@ class RepoDetail(BaseModel):
     lines_count: int = 0
     last_indexed: str | None = None
     index_status: str | None = None
+    # Why the last indexing run did not finish.
+    index_error: str = ""
     # Stored auto-review destination-branch policy for this repo:
     # "inherit" (deployment default), "override" (these patterns) or
     # "disable".
@@ -1424,6 +1426,7 @@ class TimeSeriesPoint(BaseModel):
 # repos last because its nested-owner detail route is the catch-all fallback.
 # isort: off
 import mira.dashboard.routers.admin  # noqa: E402,F401
+import mira.dashboard.routers.claude  # noqa: E402,F401
 import mira.dashboard.routers.core  # noqa: E402,F401
 import mira.dashboard.routers.relationships  # noqa: E402,F401
 import mira.dashboard.routers.rules  # noqa: E402,F401
