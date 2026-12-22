@@ -1,5 +1,5 @@
 <!--
-Thanks for contributing to Mira!
+Thanks for contributing!
 
 Before opening this PR, please ensure:
 - [ ] Tests pass locally (`uv run pytest tests/`)
