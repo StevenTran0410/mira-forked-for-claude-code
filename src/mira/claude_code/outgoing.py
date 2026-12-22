@@ -19,10 +19,15 @@ _CODE_KEYS = frozenset(
         "sequence_diagram",
         "name",
         "signature",
+        # Index answers: an inserted character would break scoped package names.
+        "imports",
+        "source",
+        "symbol",
+        "target",
     }
 )
 # Posted outside a fence, so only an ordinary looking one is left as it is.
-_NAME_KEYS = frozenset({"path", "file", "name", "signature"})
+_NAME_KEYS = _CODE_KEYS - {"existing_code", "suggestion", "agent_prompt", "sequence_diagram"}
 _MAX_PROSE = 20_000
 _FENCE_LINE = re.compile(r"(?m)^ {0,3}(?:```|~~~)")
 # Only closed blocks and one-line spans count as code; anything doubtful is prose.

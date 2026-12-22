@@ -1161,6 +1161,7 @@ class ReviewEngine:
                 fresh = await self.provider.get_pr_info(pr_info.url)
                 pr_info.mergeable_state = fresh.mergeable_state
             if pr_info.mergeable_state == "dirty":
+                await _apply_resolutions()
                 return await self._skip_for_conflict(pr_info)
         elif pr_info.mergeable_state == "dirty" and pr_info.platform != "forgejo":
             conflict_note = (
