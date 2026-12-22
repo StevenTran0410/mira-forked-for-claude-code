@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from unittest.mock import AsyncMock, MagicMock
 
@@ -796,3 +797,22 @@ async def test_empty_repository_is_indexed_on_its_first_push(db, github, calls, 
     await run(poller, github)
     assert names(calls) == ["handle_push_index"]
     assert calls[0][1]["mira_full_reindex"] is True
+
+
+async def test_stopping_asks_again_when_a_cancel_is_lost(monkeypatch):
+    # httpx can swallow a cancel that lands while it connects; the server then never stopped.
+    monkeypatch.setattr(poller_module, "CANCEL_RETRY", 0.05)
+
+    async def stubborn() -> None:
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.sleep(3600)
+        await asyncio.sleep(3600)
+
+    tasks = poller_module._Tasks()
+    tasks.add_task(stubborn)
+    await asyncio.sleep(0)
+
+    async with asyncio.timeout(2):
+        await tasks.cancel()
+
+    assert not tasks.running

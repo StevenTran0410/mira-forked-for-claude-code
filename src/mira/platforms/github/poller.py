@@ -11,7 +11,7 @@ import inspect
 import json
 import logging
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -41,6 +41,7 @@ CLAIM_TTL = 30 * 86400
 _ATTEMPTS = 3
 _COMPARE_FILE_CAP = 300
 _ACTIVE_STATES = ("queued", "running", "paused")
+CANCEL_RETRY = 3.0
 
 _status: dict[str, Any] = {
     "last_round_at": None,
@@ -96,6 +97,15 @@ def _wait_seconds(response: httpx.Response) -> float:
     return 60.0
 
 
+async def cancel_and_wait(tasks: Iterable[asyncio.Task[Any]]) -> None:
+    pending = {task for task in tasks if not task.done()}
+    while pending:
+        for task in pending:
+            task.cancel()
+        # httpx can lose a cancel that lands while it connects, so ask again.
+        _, pending = await asyncio.wait(pending, timeout=CANCEL_RETRY)
+
+
 class _Tasks:
     """TaskScheduler that runs handlers beside the polling, a few at a time."""
 
@@ -123,9 +133,7 @@ class _Tasks:
             await asyncio.gather(*self.running, return_exceptions=True)
 
     async def cancel(self) -> None:
-        for task in self.running:
-            task.cancel()
-        await self.drain()
+        await cancel_and_wait(self.running)
 
 
 class Poller:
