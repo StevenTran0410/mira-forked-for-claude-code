@@ -147,7 +147,7 @@ def main() -> None:
 @click.option(
     "--trust-execution-settings",
     is_flag=True,
-    help="Operator-only: allow --config to set Codex command, auth home, sandbox, and timeout",
+    help="Operator-only: allow --config to set Codex and Claude Code execution settings",
 )
 @click.option(
     "--no-walkthrough",
@@ -210,9 +210,15 @@ def review(
 
     from mira.dashboard.models_config import llm_config_for
 
-    llm = create_llm(llm_config_for("review", config.llm, use_dashboard=use_dashboard))
-    indexing_llm = create_llm(llm_config_for("indexing", config.llm, use_dashboard=use_dashboard))
-    security_llm = create_llm(llm_config_for("security", config.llm, use_dashboard=use_dashboard))
+    llm = create_llm(
+        llm_config_for("review", config.llm, use_dashboard=use_dashboard), config.claude
+    )
+    indexing_llm = create_llm(
+        llm_config_for("indexing", config.llm, use_dashboard=use_dashboard), config.claude
+    )
+    security_llm = create_llm(
+        llm_config_for("security", config.llm, use_dashboard=use_dashboard), config.claude
+    )
 
     git_token = token or github_token
     github_provider = None

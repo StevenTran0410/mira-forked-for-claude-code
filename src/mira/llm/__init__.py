@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from mira.config import LLMConfig
+from mira.config import ClaudeConfig, LLMConfig
 from mira.llm.base import LLMProviderProtocol
 
 
-def create_llm(config: LLMConfig) -> LLMProviderProtocol:
+def create_llm(config: LLMConfig, claude: ClaudeConfig | None = None) -> LLMProviderProtocol:
     """Create the appropriate LLM provider based on config.provider.
 
     Returns an instance satisfying LLMProviderProtocol.
@@ -24,7 +24,7 @@ def create_llm(config: LLMConfig) -> LLMProviderProtocol:
     if config.provider in {"claude-cli", "claude_cli", "claude"}:
         from mira.llm.claude_cli import ClaudeCLIProvider
 
-        return ClaudeCLIProvider(config)
+        return ClaudeCLIProvider(config, claude)
 
     if config.api_style == "responses":
         from mira.llm.responses import ResponsesProvider
