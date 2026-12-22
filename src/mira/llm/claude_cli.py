@@ -118,6 +118,7 @@ class ClaudeCLIProvider:
 
     async def send(self, request: ClaudeRequest) -> ClaudeResult:
         """Every Claude call: pause check, accounting and cleaning of what comes back."""
+        request.auth_mode = self.claude.auth_mode
         try:
             raise_if_paused()
             result = await (self._runner or get_runner(self.claude)).run(request)
