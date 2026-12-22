@@ -75,6 +75,17 @@ function ClaudeSettingsContent() {
   }, [])
 
   const save = async () => {
+    // A number input reads junk as "", which would silently clear the override.
+    const junk = Object.keys(NUMBERS).find(
+      (key) =>
+        (document.getElementById(`claude-${key}`) as HTMLInputElement | null)
+          ?.validity.badInput
+    )
+    if (junk) {
+      setSaved(false)
+      setError({ field: junk, message: "Enter a whole number" })
+      return
+    }
     const changes = Object.fromEntries(
       Object.entries(draft).map(([key, text]) => {
         const value = text.trim()

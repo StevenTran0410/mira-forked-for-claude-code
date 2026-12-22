@@ -319,7 +319,7 @@ function RepoDetailPageContent({
             {formatRelativeTime(data.last_indexed)}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2" hidden={!user?.is_admin}>
           {indexing ? (
             <Button
               size="sm"
@@ -423,7 +423,7 @@ function RepoDetailPageContent({
 
       {/* Tabs */}
       <Tabs defaultValue="files">
-        <TabsList className="max-w-full justify-start overflow-x-auto">
+        <TabsList className="max-w-full justify-start overflow-x-auto overflow-y-hidden">
           <TabsTrigger value="files">Files</TabsTrigger>
           <TabsTrigger value="context">Review Context</TabsTrigger>
           <TabsTrigger value="policy">Review Policy</TabsTrigger>
@@ -620,7 +620,7 @@ function RepoDetailPageContent({
                   <p className="text-sm text-muted-foreground">Loading…</p>
                 )
               ) : (
-                <>
+                <fieldset disabled={!canEditContext} className="space-y-4">
                   <div className="space-y-2">
                     <label className="flex items-center gap-2 text-sm font-medium">
                       <input
@@ -690,7 +690,10 @@ function RepoDetailPageContent({
                       comments still work.
                     </p>
                   </div>
-                  <div className="flex items-center gap-3 pt-2">
+                  <div
+                    className="flex items-center gap-3 pt-2"
+                    hidden={!canEditContext}
+                  >
                     <Button
                       size="sm"
                       onClick={savePolicy}
@@ -710,7 +713,7 @@ function RepoDetailPageContent({
                       <p className="text-xs text-destructive">{policyError}</p>
                     )}
                   </div>
-                </>
+                </fieldset>
               )}
             </CardContent>
           </Card>

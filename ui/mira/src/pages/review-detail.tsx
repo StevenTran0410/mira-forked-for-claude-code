@@ -192,7 +192,9 @@ function ReviewDetail({ id }: { id: string }) {
             <CardContent className="space-y-3 text-sm">
               {reason ? (
                 <>
-                  <p className="font-medium">{reason.title}</p>
+                  <p dir="auto" className="font-medium wrap-anywhere">
+                    {reason.title}
+                  </p>
                   <div>
                     <h2 className="text-xs text-muted-foreground">
                       What to do next

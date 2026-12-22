@@ -218,7 +218,9 @@ export function ReviewsPage() {
               size="sm"
               variant="outline"
               disabled={page <= 1}
-              onClick={() => setFilter("page", String(page - 1))}
+              onClick={() =>
+                setFilter("page", String(Math.min(page - 1, pages)))
+              }
             >
               Previous
             </Button>
