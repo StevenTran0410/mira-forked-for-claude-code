@@ -68,6 +68,13 @@ def repo_allowed(full_name: str) -> bool:
     return not allowed or full_name.casefold() in {name.casefold() for name in allowed}
 
 
+def auto_index(full_name: str) -> bool:
+    """Whether indexing may start, resume or retry with nobody asking for it."""
+    from mira.config import load_config
+
+    return load_config().auto_index and repo_allowed(full_name)
+
+
 def _origin(url: str) -> tuple[str, int | None]:
     parts = urlsplit(url)
     return (parts.hostname or "").lower(), parts.port or _PORTS.get(parts.scheme)

@@ -181,6 +181,11 @@ requests and Issues is enough.
 `MIRA_REPOS=owner/name,owner/other` limits an App that is installed on many repositories.
 Repositories outside the list are not listed, reviewed or indexed.
 
+A push to the default branch updates the index of an indexed repository, and a full index of a
+large repository can cost hundreds of model calls. `MIRA_AUTO_INDEX=0` stops every indexing run
+that nobody asked for (push, retry after a usage limit, restart); indexing from the dashboard
+still works.
+
 To judge the reviews, open one under **Reviews** and mark each finding *Valid*, *Wrong* or
 *Trivial*. **Evaluation** shows the totals per week and per repository. To read another reviewer
 bot's comments beside a review, enter its login under Settings > Claude Code.

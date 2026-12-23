@@ -16,6 +16,7 @@ from mira.config import load_config
 from mira.core.engine import usage_limit_notice
 from mira.core.review_status import tracker as review_tracker
 from mira.dashboard.db import ReviewJob, redact
+from mira.deployment import auto_index
 from mira.evaluation import findings_of
 from mira.exceptions import (
     ConfigError,
@@ -676,6 +677,10 @@ def enqueue_index_retry(
 
 
 async def _run_index_job(job: ReviewJob) -> None:
+    if not auto_index(f"{job.owner}/{job.repo}"):
+        reason = "Automatic indexing is off. Start it from the repository page."
+        _finish(job.id, "skipped", "auto_index_off", reason)
+        return
     if _index_runner is None:
         _finish(job.id, "failed", "no_index_runner", "No index runner is registered.")
         return

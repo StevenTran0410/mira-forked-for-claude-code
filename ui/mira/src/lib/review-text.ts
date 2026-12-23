@@ -65,6 +65,10 @@ export const REASONS: Record<string, Explanation> = {
     title: "The code host of this repository is not configured.",
     next: "Configure its credentials on the server, then retry.",
   },
+  auto_index_off: {
+    title: "Automatic indexing is off for this deployment.",
+    next: "Start indexing from the repository page when you want it.",
+  },
   no_index_runner: {
     title: "The server cannot run indexing jobs.",
     next: "Restart the server, then retry.",

@@ -24,13 +24,16 @@ from mira.claude_code.settings import ClaudeSettings, save_settings
 from mira.dashboard import api
 from mira.dashboard.db import AppDatabase
 from mira.deployment import PublishingDisabled, check_request, local_only, repo_allowed
+from mira.exceptions import UsageLimitError
+from mira.index.store import IndexStore
 from mira.models import PRInfo
-from mira.platforms import review_jobs
+from mira.platforms import profiles, review_jobs
 from mira.platforms.github import auth as auth_module
 from mira.platforms.github import poller as poller_module
 from mira.platforms.github import webhook
 from mira.platforms.github.auth import GitHubAppAuth
 from mira.platforms.github.poller import Poller
+from mira.platforms.index_handlers import queue_index_retry
 from mira.providers import create_provider
 from mira.providers import github as provider_module
 from tests.fakes import sim_claude
@@ -55,6 +58,8 @@ class World:
         self.github.add_tree(APP, {"app/db.py": "x = 1\n"})
         self.github.add_tree(OTHER, {"app/db.py": "x = 1\n"})
         url = self.github.serve(18040)
+        # The registry keeps the API address it first saw.
+        profiles._load.cache_clear()
 
         monkeypatch.setenv("MIRA_GITHUB_API_URL", url)
         for module in (auth_module, poller_module, provider_module):
@@ -125,6 +130,7 @@ async def world(tmp_path, monkeypatch):
     yield built
     await built.poller.close()
     built.github.close()
+    profiles._load.cache_clear()
 
 
 async def test_nothing_is_written_to_github(world, monkeypatch):
@@ -371,3 +377,68 @@ async def test_verdicts_totals_and_another_bots_comments(world, monkeypatch):
         await client.put(path, json={"verdict": None})
         assert (await client.get("/api/evaluation")).json()["total"]["judged"] == 0
     assert world.github.writes == []
+
+
+@pytest.mark.parametrize("status", ["pending", "ready", "incomplete"])
+@pytest.mark.parametrize("auto", ["", "0"])
+async def test_a_push_to_the_default_branch_and_auto_index(world, monkeypatch, status, auto):
+    monkeypatch.setenv("MIRA_LOCAL_ONLY", "1")
+    monkeypatch.setenv("MIRA_AUTO_INDEX", auto)
+    await world.round()
+    if status != "pending":
+        # A run that claimed the index and never finished needs reconciling.
+        store = IndexStore.open("acme", "app")
+        if status == "incomplete":
+            store.claim_index_run()
+        store.close()
+        world.db.set_repo_status("acme", "app", status)
+
+    body = "".join(f"def f{i}(value):\n    return value + {i}\n\n\n" for i in range(40))
+    world.github.repos[APP]["files"]["app/db.py"] = body
+    world.github.push(APP, [("added", "app/more.py")])
+    world.github.repos[APP]["files"]["app/more.py"] = body
+    await world.round()
+
+    indexes = status != "pending" and auto == ""
+    print("CALLS", status, repr(auto), len(world.calls()), world.db.get_repo("acme", "app").status)
+    assert bool(world.calls()) is indexes
+    assert world.github.writes == []
+
+
+async def test_a_queued_index_retry_and_merge_index_nothing(world, monkeypatch):
+    monkeypatch.setenv("MIRA_LOCAL_ONLY", "1")
+    await world.round()
+    limit = UsageLimitError(resets_at=1, message="limit")
+    queue_index_retry("github", "acme", "app", limit)
+    assert world.db.list_review_jobs()[1] == 1, "queued while automatic indexing is on"
+
+    monkeypatch.setenv("MIRA_AUTO_INDEX", "0")
+    runner = AsyncMock()
+    monkeypatch.setattr(review_jobs, "_index_runner", runner)
+    assert await review_jobs.resume_once(BOT) == 1
+    job = world.db.list_review_jobs()[0][0]
+    assert (job.state, job.reason_code) == ("skipped", "auto_index_off")
+
+    queue_index_retry("github", "acme", "app", limit)
+    assert world.db.list_review_jobs()[1] == 1
+    runner.assert_not_called()
+    assert world.calls() == []
+
+
+@pytest.mark.parametrize("author", ["other-bot[bot]", "Other-Bot"])
+async def test_the_compared_bot_matches_both_login_forms(monkeypatch, author):
+    note = MagicMock(path="a.py", line=1, body="x", in_reply_to_id=None)
+    note.user.login = author
+    pr = MagicMock()
+    pr.get_review_comments.return_value = [note]
+    pr.get_issue_comments.return_value = []
+    pr.get_reviews.return_value = []
+    provider = create_provider("github", "token")
+    client = MagicMock()
+    client.get_repo.return_value.get_pull.return_value = pr
+    monkeypatch.setattr(provider, "_make_client", lambda token: client)
+    monkeypatch.setattr(provider, "_resolve_token", AsyncMock(return_value="token"))
+
+    found = await provider.get_comments_by("acme", "app", 1, "other-bot[bot]")
+
+    assert [c["path"] for c in found["inline"]] == ["a.py"]

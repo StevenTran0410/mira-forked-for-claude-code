@@ -14,6 +14,7 @@ import httpx
 
 from mira.claude_code.pause import raise_if_paused
 from mira.config import load_config
+from mira.deployment import auto_index
 from mira.exceptions import ProviderError, UsageLimitError
 from mira.index.indexer import IndexingRecoveryPending, index_diff, index_repo
 from mira.index.store import IndexingSuperseded, IndexStore
@@ -89,13 +90,16 @@ def incomplete_reason(exc: Exception) -> str:
     """The reason stored with an ``incomplete`` status."""
     if isinstance(exc, UsageLimitError):
         until = datetime.fromtimestamp(exc.resets_at, UTC).strftime("%Y-%m-%d %H:%M UTC")
-        return f"Indexing is paused until the usage limit resets at {until}. It then resumes by itself."
+        then = (
+            "It then resumes by itself." if load_config().auto_index else "Then update the index."
+        )
+        return f"Indexing is paused until the usage limit resets at {until}. {then}"
     return str(exc)
 
 
 def queue_index_retry(platform: str, owner: str, repo: str, exc: Exception) -> None:
     """Have indexing run again after the reset; other errors queue nothing."""
-    if isinstance(exc, UsageLimitError):
+    if isinstance(exc, UsageLimitError) and auto_index(f"{owner}/{repo}"):
         enqueue_index_retry(
             platform, owner, repo, exc.resets_at or time.time() + 1800, incomplete_reason(exc)
         )
@@ -190,6 +194,9 @@ async def run_incremental_index(
     Re-indexes changed files (or a full re-index past the file cap) using the
     given ``RepoFetcher`` and bumps the repo's last-indexed timestamp.
     """
+    if not auto_index(f"{owner}/{repo}"):
+        logger.info("Automatic indexing is off: push to %s/%s not indexed", owner, repo)
+        return
     app_db = _get_app_db()
     config = load_config()
     from mira.dashboard.models_config import llm_config_for

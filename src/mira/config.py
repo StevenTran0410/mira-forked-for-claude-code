@@ -470,6 +470,8 @@ class MiraConfig(BaseModel):
     local_only: bool = False
     # Deployment-only: "owner/repo" names to serve; empty serves all.
     repos: list[str] = Field(default_factory=list)
+    # Deployment-only: off means indexing starts only when someone asks for it.
+    auto_index: bool = True
 
 
 def find_config_file(start_dir: Path | None = None) -> Path | None:
@@ -534,6 +536,7 @@ def _strip_deployment_only_settings(overlay: dict[str, Any]) -> dict[str, Any]:
     cleaned.pop("polling", None)
     cleaned.pop("local_only", None)
     cleaned.pop("repos", None)
+    cleaned.pop("auto_index", None)
     # Free-form text injected into system prompts must come from a trusted source.
     review = cleaned.get("review")
     if isinstance(review, dict):
@@ -659,6 +662,8 @@ def load_config(
     # Anything but a clear "no" forbids publishing, whatever a file says.
     if os.environ.get("MIRA_LOCAL_ONLY", "").strip().lower() not in ("", "0", "false", "no", "off"):
         data["local_only"] = True
+    if os.environ.get("MIRA_AUTO_INDEX", "").strip().lower() in ("0", "false", "no", "off"):
+        data["auto_index"] = False
     if env_repos := os.environ.get("MIRA_REPOS", ""):
         data.setdefault("repos", [r.strip() for r in env_repos.split(",") if r.strip()])
 
