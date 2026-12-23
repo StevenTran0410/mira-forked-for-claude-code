@@ -365,3 +365,15 @@ class TestCLI:
 
         assert result.exit_code != 0
         assert "requires --config" in result.output
+
+
+def test_output_lists_the_skipped_files():
+    result = ReviewResult(
+        reviewed_files=1,
+        skipped_paths=["a.py"],
+        skipped_reasons={"a.py": "diff size limit reached"},
+    )
+
+    assert "a.py (diff size limit reached)" in _format_text(result)
+    data = json.loads(_format_json(result))
+    assert data["skipped_files"] == [{"path": "a.py", "reason": "diff size limit reached"}]

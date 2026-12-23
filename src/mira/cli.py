@@ -53,6 +53,11 @@ def _format_text(result: ReviewResult) -> str:
         lines.append(result.summary)
         lines.append("")
 
+    if result.skipped_paths:
+        lines.append(f"Coverage incomplete, {len(result.skipped_paths)} files skipped:")
+        lines += [f"  {p} ({result.skipped_reasons.get(p, '')})" for p in result.skipped_paths]
+        lines.append("")
+
     if not result.comments:
         if result.failed_chunks or result.security_failures or result.dependency_failures:
             lines.append("Review incomplete: one or more review chunks failed.")
@@ -121,6 +126,9 @@ def _format_json(result: ReviewResult) -> str:
             for c in result.comments
         ],
         "reviewed_files": result.reviewed_files,
+        "skipped_files": [
+            {"path": p, "reason": result.skipped_reasons.get(p, "")} for p in result.skipped_paths
+        ],
         "token_usage": result.token_usage,
     }
     return json.dumps(data, indent=2)

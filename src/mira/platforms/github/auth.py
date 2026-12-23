@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 import jwt
 
+from mira.deployment import repo_allowed
 from mira.exceptions import WebhookError
 
 logger = logging.getLogger(__name__)
@@ -204,7 +205,7 @@ class GitHubAppAuth:
                 repos.extend(data.get("repositories", []))
                 url = _parse_next_link(resp.headers.get("link", ""))
 
-        return repos
+        return [r for r in repos if repo_allowed(str(r.get("full_name", "")))]
 
 
 def _parse_next_link(link_header: str) -> str | None:

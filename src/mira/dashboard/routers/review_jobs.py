@@ -112,9 +112,15 @@ def review_job_summary() -> dict[str, Any]:
 
 @router.get("/api/review-jobs/{job_id}")
 def get_review_job(job_id: int = Path(ge=1, le=_MAX_INT)) -> dict[str, Any]:
-    """The job, plus the findings of that run (``findings`` is null when unknown)."""
+    """The job, the findings of that run (null when unknown) and its stored report."""
     job = _get_job(job_id)
-    return {**asdict(job), "findings": _findings(job)}
+    report = _api._app_db.get_review_report(job_id)
+    if report is not None:
+        verdicts = _api._app_db.finding_verdicts()
+        for finding in report.get("findings", []):
+            key = (job.platform, job.owner, job.repo, job.pr_number, finding["id"])
+            finding.update(verdicts.get(key, {"verdict": None, "note": ""}))
+    return {**asdict(job), "findings": _findings(job), "report": report}
 
 
 @router.post("/api/review-jobs/{job_id}/retry")

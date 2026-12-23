@@ -65,6 +65,10 @@ export const REASONS: Record<string, Explanation> = {
     title: "The code host of this repository is not configured.",
     next: "Configure its credentials on the server, then retry.",
   },
+  auto_index_off: {
+    title: "Automatic indexing is off for this deployment.",
+    next: "Start indexing from the repository page when you want it.",
+  },
   no_index_runner: {
     title: "The server cannot run indexing jobs.",
     next: "Restart the server, then retry.",
@@ -370,4 +374,9 @@ export function formatDuration(seconds: number): string {
   if (s < 60) return `${s}s`
   if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`
   return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
+}
+
+export const SEVERITY_STYLES: Record<string, string> = {
+  blocker: "bg-destructive/10 text-destructive dark:bg-destructive/20",
+  warning: "bg-amber-500/15 text-amber-800 dark:text-amber-300",
 }

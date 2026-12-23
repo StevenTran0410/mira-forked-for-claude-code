@@ -16,6 +16,8 @@ from mira.config import load_config
 from mira.core.engine import usage_limit_notice
 from mira.core.review_status import tracker as review_tracker
 from mira.dashboard.db import ReviewJob, redact
+from mira.deployment import auto_index
+from mira.evaluation import findings_of
 from mira.exceptions import (
     ConfigError,
     LLMError,
@@ -291,10 +293,31 @@ def _run_details(job_id: int | None, engine: Any, result: ReviewResult | None) -
             drafted = result.drafted_count
             values["findings_drafted"] = len(result.comments) if drafted is None else drafted
             values["findings_posted"] = result.outcome.delivered if result.outcome else 0
+        _save_report(job_id, engine, result)
         return values
     except Exception:
         logger.warning("Could not collect review job details", exc_info=True)
         return {}
+
+
+def _save_report(job_id: int | None, engine: Any, result: ReviewResult | None) -> None:
+    """A run without a result keeps the findings an earlier attempt stored."""
+    if job_id is None:
+        return
+    try:
+        previous = _db().get_review_report(job_id) or {}
+        report = {**previous, **(findings_of(result) if result is not None else {})}
+        claude = getattr(engine, "claude_reviewer", None)
+        if claude is not None:
+            turns = claude.usage.get("turns", 0)
+            report["turns"] = previous.get("turns", 0) + (turns if isinstance(turns, int) else 0)
+            report["models"] = [claude.claude.review_model, claude.claude.verify_model]
+        elif llm := getattr(getattr(engine, "llm", None), "config", None):
+            report["models"] = [llm.model]
+        report["published"] = not getattr(engine, "dry_run", False)
+        _db().set_review_report(job_id, report)
+    except Exception:
+        logger.warning("Could not store the findings of review job %s", job_id, exc_info=True)
 
 
 def _classify(result: ReviewResult) -> tuple[str, str, str]:
@@ -654,6 +677,10 @@ def enqueue_index_retry(
 
 
 async def _run_index_job(job: ReviewJob) -> None:
+    if not auto_index(f"{job.owner}/{job.repo}"):
+        reason = "Automatic indexing is off. Start it from the repository page."
+        _finish(job.id, "skipped", "auto_index_off", reason)
+        return
     if _index_runner is None:
         _finish(job.id, "failed", "no_index_runner", "No index runner is registered.")
         return

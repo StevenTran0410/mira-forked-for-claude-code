@@ -10,6 +10,7 @@ from mira.config import MiraConfig
 from mira.exceptions import LLMError, UsageLimitError
 from mira.platforms.handlers import build_engine
 from mira.platforms.review_jobs import run_job
+from tests.checkout_fakes import entry
 from tests.claude_engine_fakes import Rig, answer, finding, verdict
 from tests.review_fakes import URL, check, make_db, make_info, make_llm
 
@@ -180,3 +181,66 @@ def test_engine_column_on_postgres(postgres_url):
     assert db.get_repo("acme", "app").review_engine == "claude_code"
     assert [r.review_engine for r in db.list_repos()] == ["claude_code"]
     assert [r.platform for r in db.get_repo_any_platform("acme", "app")] == ["github"]
+
+
+def _twins(tmp_path, fake_claude, monkeypatch, verdicts):
+    rig = Rig(
+        fake_claude,
+        tmp_path,
+        monkeypatch,
+        files=[entry("app.py", "first = 1\n"), entry("b.py", "first = 1\n")],
+    )
+    comments = [
+        finding(title="Short note", body="Broken.", severity="blocker"),
+        finding(path="b.py", title="Other words", body="The clear one.", severity="warning"),
+    ]
+    fake_claude.set("ok_structured", structured=answer(comments=comments, verdicts=verdicts))
+    diff = "".join(
+        f"diff --git a/{p} b/{p}\n--- a/{p}\n+++ b/{p}\n@@ -1 +1 @@\n-old = 0\n+first = 1\n"
+        for p in ("app.py", "b.py")
+    )
+    return rig.engine(rig.provider(diff=diff))
+
+
+async def test_a_defect_reported_twice_is_posted_once(tmp_path, fake_claude, monkeypatch):
+    engine = _twins(
+        tmp_path,
+        fake_claude,
+        monkeypatch,
+        [verdict(0) | {"duplicate_of": 1}, verdict(1) | {"duplicate_of": None}],
+    )
+
+    result = await engine.review_pr(URL)
+
+    [comment] = result.comments
+    assert comment.body == "The clear one."
+    assert comment.severity.name == "BLOCKER"
+
+
+@pytest.mark.parametrize(
+    "verdicts",
+    [
+        # Each names the other: neither may vanish.
+        [verdict(0) | {"duplicate_of": 1}, verdict(1) | {"duplicate_of": 0}],
+        # Proof in different files points at different defects.
+        [verdict(0) | {"duplicate_of": 1}, verdict(1, path="b.py")],
+        [verdict(0) | {"duplicate_of": 0}, verdict(1)],
+        [verdict(0) | {"duplicate_of": 7}, verdict(1)],
+    ],
+)
+async def test_doubtful_duplicates_are_both_posted(tmp_path, fake_claude, monkeypatch, verdicts):
+    engine = _twins(tmp_path, fake_claude, monkeypatch, verdicts)
+
+    result = await engine.review_pr(URL)
+
+    assert len(result.comments) == 2
+
+
+async def test_skipped_files_make_coverage_incomplete(tmp_path, fake_claude, monkeypatch):
+    engine = _twins(tmp_path, fake_claude, monkeypatch, [verdict(0)])
+    engine.config.filter.max_files = 1
+
+    result = await engine.review_pr(URL)
+
+    assert len(result.skipped_paths) == 1
+    assert result.outcome.coverage == "incomplete"

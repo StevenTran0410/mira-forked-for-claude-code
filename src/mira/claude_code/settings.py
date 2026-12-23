@@ -28,7 +28,13 @@ class ClaudeSettings(BaseModel):
     effort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
     review_max_turns: int | None = Field(default=None, ge=5, le=200)
     timeout_seconds: int | None = Field(default=None, ge=60, le=7200)
+    # Can only add the restriction: a deployment that forbids publishing wins.
+    local_only: bool | None = None
     polling_enabled: bool | None = None
+    # Another reviewer bot whose comments are shown beside ours; empty compares nothing.
+    compare_bot: str | None = Field(
+        default=None, pattern=r"^([A-Za-z0-9][A-Za-z0-9-]{0,38}(\[bot\])?)?$"
+    )
     polling_interval_seconds: int | None = Field(default=None, ge=20, le=3600)
 
 

@@ -155,7 +155,7 @@ class FilterConfig(BaseModel):
         ]
     )
     exclude_deleted: bool = True
-    max_files: int = 50
+    max_files: int = 200
     # Only auto-review PRs whose author (payload `sender.login` /
     # `user.username`) is in this list. Empty list = review all (default).
     # Bot-self events are always excluded regardless of this list.
@@ -265,10 +265,10 @@ class ReviewConfig(BaseModel):
     # files are ranked by priority and the lowest-priority files are skipped
     # until the diff fits. Skipped files are listed in the walkthrough so the
     # user can invoke `@<bot> review-rest` to review them.
-    max_diff_size: int = 250_000
+    max_diff_size: int = 1_000_000
     # Per-file size cap. A single huge file (lockfile, generated SDK, etc.)
     # gets skipped before chunking even starts.
-    max_file_size: int = 50_000
+    max_file_size: int = 150_000
     # Hard ceiling on chunks per single review pass. If the diff would split
     # into more chunks, only the top-priority N are reviewed; the rest are
     # listed as skipped.
@@ -466,6 +466,12 @@ class MiraConfig(BaseModel):
     claude: ClaudeConfig = Field(default_factory=ClaudeConfig)
     polling: PollingConfig = Field(default_factory=PollingConfig)
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
+    # Deployment-only: review and store, write nothing to the code host.
+    local_only: bool = False
+    # Deployment-only: "owner/repo" names to serve; empty serves all.
+    repos: list[str] = Field(default_factory=list)
+    # Deployment-only: off means indexing starts only when someone asks for it.
+    auto_index: bool = True
 
 
 def find_config_file(start_dir: Path | None = None) -> Path | None:
@@ -528,6 +534,9 @@ def _strip_deployment_only_settings(overlay: dict[str, Any]) -> dict[str, Any]:
     cleaned.pop("commands", None)
     cleaned.pop("claude", None)
     cleaned.pop("polling", None)
+    cleaned.pop("local_only", None)
+    cleaned.pop("repos", None)
+    cleaned.pop("auto_index", None)
     # Free-form text injected into system prompts must come from a trusted source.
     review = cleaned.get("review")
     if isinstance(review, dict):
@@ -649,6 +658,14 @@ def load_config(
     }
     if env_polling:
         data["polling"] = {**env_polling, **(data.get("polling") or {})}
+
+    # Anything but a clear "no" forbids publishing, whatever a file says.
+    if os.environ.get("MIRA_LOCAL_ONLY", "").strip().lower() not in ("", "0", "false", "no", "off"):
+        data["local_only"] = True
+    if os.environ.get("MIRA_AUTO_INDEX", "").strip().lower() in ("0", "false", "no", "off"):
+        data["auto_index"] = False
+    if env_repos := os.environ.get("MIRA_REPOS", ""):
+        data.setdefault("repos", [r.strip() for r in env_repos.split(",") if r.strip()])
 
     try:
         return MiraConfig.model_validate(data)

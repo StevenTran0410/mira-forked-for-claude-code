@@ -7,6 +7,7 @@
 import { activityApi } from "./api/activity"
 import { claudeApi } from "./api/claude"
 import { contributorsApi } from "./api/contributors"
+import { evaluationApi } from "./api/evaluation"
 import { packagesApi } from "./api/packages"
 import { relationshipsApi } from "./api/relationships"
 import { reposApi } from "./api/repos"
@@ -36,4 +37,5 @@ export const api = {
   ...contributorsApi,
   ...reviewInsightsApi,
   ...claudeApi,
+  ...evaluationApi,
 }

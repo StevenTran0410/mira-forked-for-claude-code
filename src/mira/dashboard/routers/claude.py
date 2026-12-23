@@ -33,7 +33,7 @@ MODEL_ALIASES = ["sonnet", "opus", "haiku"]
 EFFORT_VALUES = list(get_args(get_args(ClaudeSettings.model_fields["effort"].annotation)[0]))
 
 # Pydantic's text for these is a regular expression.
-_FIELD_MESSAGES = {"account": "Not a GitHub user name"}
+_FIELD_MESSAGES = {"account": "Not a GitHub user name", "compare_bot": "Not a GitHub bot name"}
 
 _STATUS_TTL = 30.0
 _STATUS_TIMEOUT = 10.0
@@ -51,6 +51,8 @@ def _defaults(config: MiraConfig) -> dict[str, Any]:
         "effort": claude.effort,
         "review_max_turns": claude.review_max_turns,
         "timeout_seconds": claude.timeout_seconds,
+        "local_only": config.local_only,
+        "compare_bot": "",
         "polling_enabled": config.polling.enabled,
         "polling_interval_seconds": config.polling.interval_seconds,
     }
@@ -60,10 +62,12 @@ def _settings_response() -> dict[str, Any]:
     config = load_config()
     stored = load_settings().model_dump()
     defaults = _defaults(config)
+    effective = {k: defaults[k] if v is None else v for k, v in stored.items()}
+    effective["local_only"] = config.local_only or bool(stored["local_only"])
     return {
         "stored": stored,
         "defaults": defaults,
-        "effective": {k: defaults[k] if v is None else v for k, v in stored.items()},
+        "effective": effective,
         "source": {k: "config" if v is None else "dashboard" for k, v in stored.items()},
         "facts": {
             "auth_mode": config.claude.auth_mode,

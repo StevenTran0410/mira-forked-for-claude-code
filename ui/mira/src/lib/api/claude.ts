@@ -1,3 +1,4 @@
+import type { ReviewReport } from "./evaluation"
 import { fetchJson, postJson, putJson } from "./http"
 
 export type ReviewEngine = "builtin" | "claude_code"
@@ -12,6 +13,8 @@ export interface ClaudeSettingsValues {
   timeout_seconds: number
   polling_enabled: boolean
   polling_interval_seconds: number
+  local_only: boolean
+  compare_bot: string
 }
 
 export type ClaudeSettingKey = keyof ClaudeSettingsValues
@@ -104,7 +107,10 @@ export interface ReviewFinding {
   body: string
 }
 
-export type ReviewJobDetail = ReviewJob & { findings: ReviewFinding[] | null }
+export type ReviewJobDetail = ReviewJob & {
+  findings: ReviewFinding[] | null
+  report: ReviewReport | null
+}
 
 export interface ReviewWindow {
   jobs: number

@@ -4,9 +4,11 @@
 from __future__ import annotations
 
 import abc
-from typing import Literal
+import functools
+from typing import Any, Literal
 
 from mira.branding import DEFAULT_MENTION, SHORT_NAME
+from mira.deployment import local_only
 from mira.models import (
     BotThreadRecord,
     FileHistoryEntry,
@@ -21,6 +23,31 @@ CHECK_RUN_NAME = SHORT_NAME
 # Outcomes where nothing was reviewed; hosts without "neutral" must not show them as passed.
 NOT_REVIEWED_TITLES = frozenset({"Code Review Paused", "Code Review Skipped"})
 
+# Every provider method that writes, with what it answers when nothing is published.
+_WRITE_RESULTS: dict[str, Any] = {
+    "post_review": [],
+    "post_comment": None,
+    "update_comment": None,
+    "reply_to_review_comment": None,
+    "resolve_outdated_review_threads": 0,
+    "resolve_threads": 0,
+    "update_pr_description": None,
+    "start_check_run": None,
+    "finish_check_run": None,
+    "add_label": None,
+    "remove_label": None,
+}
+
+
+def _unless_local_only(method: Any, answer: Any) -> Any:
+    @functools.wraps(method)
+    async def write(self: Any, *args: Any, **kwargs: Any) -> Any:
+        if local_only():
+            return [] if answer == [] else answer
+        return await method(self, *args, **kwargs)
+
+    return write
+
 
 class BaseProvider(abc.ABC):
     """Abstract base class for code hosting providers."""
@@ -28,6 +55,13 @@ class BaseProvider(abc.ABC):
     # Whether a username identifies exactly one account. When False (Bitbucket
     # nicknames), command authorization matches ``user_id`` only, never the name.
     unique_usernames: bool = True
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        # Quiet here so that local-only mode fails nothing; the request guard is the backstop.
+        super().__init_subclass__(**kwargs)
+        for name, answer in _WRITE_RESULTS.items():
+            if name in cls.__dict__:
+                setattr(cls, name, _unless_local_only(cls.__dict__[name], answer))
 
     @abc.abstractmethod
     def __init__(self, token: str) -> None:

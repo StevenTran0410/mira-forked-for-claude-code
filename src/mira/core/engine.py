@@ -12,10 +12,11 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from mira.branding import DEFAULT_MENTION, SHORT_NAME
+from mira.deployment import local_only
 
 if TYPE_CHECKING:
     from mira.claude_code.checkout import Checkout
-    from mira.core.claude_reviewer import ClaudeReviewer
+    from mira.core.claude_reviewer import ClaudeReviewer, Verdict
     from mira.core.git_snapshot import GitSnapshot
     from mira.llm.base import LLMProviderProtocol
 
@@ -108,6 +109,23 @@ def _audit_drop(c: ReviewComment, stage: str, reason: str = "") -> dict:
         "confidence": c.confidence,
         "reason": reason,
     }
+
+
+def _duplicates(verdicts: list[Verdict]) -> list[tuple[int, int]]:
+    """(copy, kept) pairs. Anything doubtful stays two findings."""
+    pairs = []
+    for index, verdict in enumerate(verdicts):
+        keep = verdict.duplicate_of
+        if keep is None or keep == index or not 0 <= keep < len(verdicts):
+            continue
+        kept = verdicts[keep]
+        if (
+            verdict.verdict == kept.verdict == "confirmed"
+            and kept.duplicate_of is None
+            and verdict.path == kept.path
+        ):
+            pairs.append((index, keep))
+    return pairs
 
 
 def _audit_stage(audit: list[dict], stage: str, before: list, after: list) -> None:
@@ -497,6 +515,19 @@ def _select_files_by_priority(
     return selected, skipped
 
 
+_SKIPPED_NAMED = 8
+
+
+def _skipped_note(skipped: list[tuple[str, str]], total: int) -> str:
+    if not skipped:
+        return ""
+    lines = [f"{len(skipped)} of {total} files not reviewed:"]
+    lines += [f"- `{path}`: {reason}" for path, reason in skipped[:_SKIPPED_NAMED]]
+    if len(skipped) > _SKIPPED_NAMED:
+        lines.append(f"- and {len(skipped) - _SKIPPED_NAMED} more")
+    return "\n".join(lines)
+
+
 _ORPHAN_LINE_TOLERANCE = 3
 
 
@@ -646,7 +677,7 @@ class ReviewEngine:
         self.security_llm = security_llm or llm
         self.provider = provider
         self.bot_name = bot_name
-        self.dry_run = dry_run
+        self.dry_run = dry_run or (provider is not None and local_only())
         # `_jit_needed` (per-PR: index has no summaries for *this PR's* files)
         # is not the same as `_index_was_empty` (whole-repo: no data at all).
         # Only the latter drives the user-visible "your repo isn't indexed" nudge.
@@ -665,11 +696,14 @@ class ReviewEngine:
         return self.llm, self.indexing_llm, self.security_llm, self.claude_reviewer
 
     def _token_usage(self) -> dict:
-        usage = self.llm.usage
-        if self.claude_reviewer is None:
-            return usage
-        claude = self.claude_reviewer.usage
-        return {k: usage.get(k, 0) + claude.get(k, 0) for k in {*usage, *claude}}
+        # The summary runs on the indexing provider; a shared one is counted once.
+        total: dict = {}
+        for llm in {id(llm): llm for llm in self._llms()}.values():
+            usage = getattr(llm, "usage", None)
+            if isinstance(usage, dict):
+                for key, value in usage.items():
+                    total[key] = total.get(key, 0) + value
+        return total
 
     def _raise_if_usage_limited(self) -> None:
         limit = _usage_limit(*self._llms())
@@ -1046,6 +1080,12 @@ class ReviewEngine:
                 dropped.add(id(comment))
             if verdict.verdict == "uncertain":
                 held_back.append(comment)
+        for index, keep in _duplicates(verdicts):
+            copy, kept = candidates[index], candidates[keep]
+            kept.severity = max(kept.severity, copy.severity)
+            kept.confidence = max(kept.confidence, copy.confidence)
+            dropped.add(id(copy))
+            audit.append(_audit_drop(copy, "duplicate", f"same defect as {kept.path}:{kept.line}"))
         return [c for c in comments if id(c) not in dropped]
 
     async def review_pr(self, pr_url: str) -> ReviewResult:
@@ -1684,7 +1724,7 @@ class ReviewEngine:
             else "failed"
             if failed and result.total_chunks and failed >= result.total_chunks
             else "incomplete"
-            if failed or result.security_failures
+            if failed or result.security_failures or result.skipped_paths
             else "complete"
         )
         result.outcome = ReviewOutcome(
@@ -1897,8 +1937,11 @@ class ReviewEngine:
                 skip_code="no_reviewable_files",
             )
 
-        filtered = filter_files(patch.files, self.config.filter)
-        if not filtered:
+        # Cap here, not in the filter, so files over it are listed as skipped.
+        eligible = filter_files(
+            patch.files, self.config.filter.model_copy(update={"max_files": len(patch.files)})
+        )
+        if not eligible:
             return ReviewResult(
                 summary="All files were filtered out.",
                 skipped_reason="All files matched exclusion rules",
@@ -1906,20 +1949,28 @@ class ReviewEngine:
             )
 
         only_paths = getattr(self, "_review_only_paths", None)
+        # review-rest must reach the files an earlier pass left over the cap.
+        wanted = [f for f in eligible if only_paths is None or f.path in only_paths]
+        filtered = wanted[: self.config.filter.max_files]
+        over_cap = [f.path for f in wanted[self.config.filter.max_files :]]
         selected, skipped = _select_files_by_priority(
             filtered,
             max_total_size=self.config.review.max_diff_size,
             max_per_file_size=self.config.review.max_file_size,
             only_paths=only_paths,
         )
+        skipped += [(p, "file count limit reached") for p in over_cap]
         if not selected:
+            note = _skipped_note(skipped, len(eligible))
             return ReviewResult(
-                summary="No files were selected for review.",
+                summary=f"No files were selected for review.\n\n{note}".strip(),
                 skipped_reason="All files exceeded size limits or were deprioritized.",
                 skip_code="size_limits",
+                skipped_paths=[p for p, _reason in skipped],
+                skipped_reasons=dict(skipped),
             )
 
-        all_paths = [f.path for f in filtered]
+        all_paths = [f.path for f in eligible]
         selected_paths = [f.path for f in selected]
         skipped_paths_only = [p for p, _reason in skipped]
 
@@ -2833,6 +2884,9 @@ class ReviewEngine:
                     logger.warning("Summary regeneration failed, using original: %s", exc)
                     summary = original_summary or "No issues found."
             summary = cap_review_summary(summary)
+            if skipped:
+                # After the cap, so a long summary cannot cut it off.
+                summary = f"{summary}\n\n{_skipped_note(skipped, len(all_paths))}"
         else:
             summary = ""
 
@@ -2872,6 +2926,7 @@ class ReviewEngine:
             walkthrough=walkthrough,
             reviewed_paths=reviewed_paths,
             skipped_paths=skipped_paths_only,
+            skipped_reasons=dict(skipped),
             total_paths=all_paths,
             failed_chunks=chunk_failures,
             failed_paths=failed_paths,

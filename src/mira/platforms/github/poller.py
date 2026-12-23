@@ -23,6 +23,7 @@ import httpx
 from mira.claude_code.settings import polling_config
 from mira.config import load_config
 from mira.dashboard.db import redact
+from mira.deployment import repo_allowed
 from mira.platforms.github.auth import _GITHUB_API_URL, GitHubAppAuth, _parse_next_link
 from mira.platforms.github.webhook import (
     dispatch_github_event,
@@ -308,6 +309,7 @@ class Poller:
                     token,
                     "repositories",
                 )
+                repos = [r for r in repos if repo_allowed(r["full_name"])]
                 await self._follow_renames(repos)
                 await self._register(installation_id, repos)
             except RateLimited:

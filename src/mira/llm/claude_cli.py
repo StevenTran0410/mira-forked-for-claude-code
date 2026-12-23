@@ -65,6 +65,7 @@ class ClaudeCLIProvider:
         self.total_cache_write_tokens = 0
         self.total_cost_usd = 0.0
         self.total_calls = 0
+        self.total_turns = 0
         self.usage_limit: UsageLimitError | None = None
 
     @property
@@ -77,6 +78,7 @@ class ClaudeCLIProvider:
             "cache_read_tokens": self.total_cache_read_tokens,
             "cache_write_tokens": self.total_cache_write_tokens,
             "calls": self.total_calls,
+            "turns": self.total_turns,
         }
 
     def count_tokens(self, text: str) -> int:
@@ -131,6 +133,7 @@ class ClaudeCLIProvider:
                 set_pause(exc.resets_at, str(getattr(exc, "params", {}).get("message") or exc))
             raise
         self._account(result.usage)
+        self.total_turns += result.num_turns
         result.structured = clean_value(result.structured)
         return result
 

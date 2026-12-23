@@ -91,7 +91,8 @@ function ClaudeSettingsContent() {
         const value = text.trim()
         if (value === "" || value === DEFAULT) return [key, null]
         if (key in NUMBERS) return [key, Number(value)]
-        if (key === "polling_enabled") return [key, value === "on"]
+        if (key === "polling_enabled" || key === "local_only")
+          return [key, value === "on"]
         return [key, value]
       })
     )
@@ -308,6 +309,43 @@ function ClaudeSettingsContent() {
                   "timeout_seconds",
                   "Timeout (seconds)",
                   "60 to 7200 seconds per model run."
+                )}
+              </div>
+              {saveRow}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Publishing and evaluation</CardTitle>
+              <CardDescription>
+                Local only reviews every pull request as usual and keeps the
+                results here: nothing is written to GitHub.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid gap-4 md:grid-cols-2">
+                {data.defaults.local_only ? (
+                  <p className="text-sm">
+                    <span className="font-medium">Local only is on.</span> The
+                    deployment forbids publishing, so it cannot be turned off
+                    here.
+                  </p>
+                ) : (
+                  field(
+                    "local_only",
+                    "Local only",
+                    "Takes effect with the next review.",
+                    [
+                      ["on", "On"],
+                      ["off", "Off"],
+                    ]
+                  )
+                )}
+                {field(
+                  "compare_bot",
+                  "Compare with reviewer bot",
+                  "Its login, for example some-bot[bot]. Its comments are shown beside each review."
                 )}
               </div>
               {saveRow}

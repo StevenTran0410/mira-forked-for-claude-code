@@ -7,7 +7,7 @@ services:
     ports:
       # Loopback only: the dashboard is never meant to be public.
       - "127.0.0.1:${MIRA_PORT:-8080}:8000"
-    env_file: .env
+    env_file: ${MIRA_ENV_FILE:-.env}
     environment:
       DATABASE_URL: postgresql://mira:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/mira
       MIRA_GITHUB_APP_ID: ${MIRA_GITHUB_APP_ID:?set MIRA_GITHUB_APP_ID in .env}
@@ -85,8 +85,15 @@ volumes:
   pgdata:
 
 networks:
+  # Explicit subnets: a busy host can run out of Docker's automatic address pools.
   # Server and runner; the runner needs the internet to reach the Claude API.
   runner:
+    ipam:
+      config:
+        - subnet: ${MIRA_SUBNET_RUNNER:-10.213.0.0/24}
   # Server and database only.
   db:
     internal: true
+    ipam:
+      config:
+        - subnet: ${MIRA_SUBNET_DB:-10.213.1.0/24}

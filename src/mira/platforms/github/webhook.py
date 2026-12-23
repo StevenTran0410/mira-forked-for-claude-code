@@ -18,6 +18,7 @@ from typing import Any, Protocol
 
 from mira.config import load_config
 from mira.dashboard.db import redact
+from mira.deployment import repo_allowed
 from mira.index.indexer import _should_index
 from mira.index.status import PUSH_INDEXABLE_STATUSES
 from mira.index.store import IndexStore, rename_repo_index
@@ -559,6 +560,13 @@ async def dispatch_github_event(
     on_skip = skip_recorder(background_tasks, "github", event, payload, delivery_id)
     action = payload.get("action", "")
     cfg = load_config()
+
+    repository = payload.get("repository") or {}
+    full_name = repository.get("full_name") or (
+        f"{(repository.get('owner') or {}).get('login', '')}/{repository.get('name', '')}"
+    )
+    if repository and not repo_allowed(full_name):
+        return "ignored"
 
     # Track PR review lifecycle for every pull_request event (open/close/
     # ready/review_requested/...), independent of the review-trigger logic
@@ -1208,6 +1216,7 @@ async def handle_installation(
         except Exception as exc:
             logger.warning("Failed to list repos via API: %s", exc)
 
+    repos = [r for r in repos if repo_allowed(r.get("full_name", ""))]
     logger.info("handle_installation: registering %d repos", len(repos))
 
     try:
@@ -1334,6 +1343,7 @@ async def handle_repos_added(
     installation_id: int = payload.get("installation", {}).get("id", 0)
     repos = payload.get("repositories_added", [])
 
+    repos = [r for r in repos if repo_allowed(r.get("full_name", ""))]
     logger.info("handle_repos_added: registering %d repos", len(repos))
 
     try:

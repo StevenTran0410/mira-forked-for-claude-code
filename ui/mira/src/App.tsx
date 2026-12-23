@@ -23,6 +23,7 @@ import { SettingsPage } from "@/pages/settings"
 import { SetupPage } from "@/pages/setup"
 import { RulesPage } from "@/pages/rules"
 import { ClaudeSettingsPage } from "@/pages/claude-settings"
+import { EvaluationPage } from "@/pages/evaluation"
 import { ReviewDetailPage } from "@/pages/review-detail"
 import { ReviewsPage } from "@/pages/reviews"
 import { ChangePasswordPage } from "@/pages/change-password"
@@ -226,6 +227,7 @@ export function App() {
           <Route index element={<DashboardPage />} />
           <Route path="activity" element={<ActivityPage />} />
           <Route path="reviews" element={<ReviewsPage />} />
+          <Route path="evaluation" element={<EvaluationPage />} />
           <Route path="reviews/:id" element={<ReviewDetailPage />} />
           <Route path="repos" element={<ReposPage />} />
           <Route path="repos/*" element={<RepoDetailPage />} />

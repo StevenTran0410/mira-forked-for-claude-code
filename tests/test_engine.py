@@ -3300,6 +3300,7 @@ class TestIncrementalWalkthroughScope:
         mock_db.get_last_reviewed_sha = MagicMock(return_value=last_sha)
         mock_db.get_repo = MagicMock(return_value=None)
         mock_db.set_last_reviewed_sha = MagicMock()
+        mock_db.get_setting = MagicMock(return_value=None)
         monkeypatch.setattr("mira.dashboard.api._app_db", mock_db)
 
         async def fake_internal(self, diff_text, **kwargs):
@@ -3623,3 +3624,76 @@ class TestOpenThreadKeyIssues:
             is_outdated=True,
         )
         assert _with_open_thread_issues([], [outdated]) == []
+
+
+async def test_files_over_the_count_cap_are_listed_as_skipped(mock_llm: LLMProvider):
+    diff = "".join(
+        f"diff --git a/f{i}.py b/f{i}.py\n--- a/f{i}.py\n+++ b/f{i}.py\n@@ -1 +1 @@\n-a\n+b\n"
+        for i in range(3)
+    )
+    engine = ReviewEngine(config=MiraConfig(filter={"max_files": 1}), llm=mock_llm, dry_run=True)
+
+    result = await engine.review_diff(diff)
+
+    assert result.reviewed_files == 1
+    assert len(result.skipped_paths) == 2
+    assert sorted(result.total_paths) == ["f0.py", "f1.py", "f2.py"]
+
+    # review-rest asks for exactly the paths left over.
+    engine._review_only_paths = set(result.skipped_paths)
+    rest = await engine.review_diff(diff)
+    assert rest.reviewed_paths[0] in result.skipped_paths
+
+
+def _new_file(path: str, lines: int, width: int = 80) -> str:
+    body = "".join(f"+x{i} = '{'a' * width}'\n" for i in range(lines))
+    return f"diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{lines} @@\n{body}"
+
+
+async def test_default_limits_cover_a_large_pull_request(mock_llm: LLMProvider):
+    # 140 files, 8k changed lines, one file of about 110k characters.
+    diff = _new_file("big.py", 1200) + "".join(_new_file(f"m{i}.py", 49) for i in range(139))
+    mock_llm.count_tokens.side_effect = lambda text: len(text) // 4
+    engine = ReviewEngine(config=MiraConfig(), llm=mock_llm, dry_run=True)
+
+    result = await engine.review_diff(diff)
+
+    assert result.skipped_paths == []
+    assert result.reviewed_files == 140
+    assert result.total_chunks > 1
+
+
+@pytest.mark.parametrize("limits", [{"max_files": 1}, {"max_file_size": 500}])
+async def test_the_summary_says_which_files_were_skipped(mock_llm: LLMProvider, limits):
+    diff = _new_file("small.py", 1) + _new_file("large.py", 20)
+    config = MiraConfig(
+        filter={k: v for k, v in limits.items() if k == "max_files"},
+        review={k: v for k, v in limits.items() if k != "max_files"},
+    )
+    result = await ReviewEngine(config=config, llm=mock_llm, dry_run=True).review_diff(diff)
+
+    [path] = result.skipped_paths
+    assert "1 of 2 files not reviewed" in result.summary
+    assert path in result.summary
+    assert result.skipped_reasons[path]
+
+
+async def test_files_all_over_the_size_limit_are_named(mock_llm: LLMProvider):
+    config = MiraConfig(review={"max_file_size": 10})
+    engine = ReviewEngine(config=config, llm=mock_llm, dry_run=True)
+
+    result = await engine.review_diff(_new_file("large.py", 20))
+
+    assert result.skipped_paths == ["large.py"]
+    assert "large.py" in result.summary
+
+
+async def test_token_totals_include_the_other_providers(mock_llm: LLMProvider):
+    indexing = MagicMock()
+    indexing.usage = {"prompt_tokens": 900, "completion_tokens": 100, "total_tokens": 1000}
+    engine = ReviewEngine(config=MiraConfig(), llm=mock_llm, indexing_llm=indexing)
+    mock_llm.usage = {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}
+
+    assert engine._token_usage()["total_tokens"] == 1007
+    # The same provider in two roles is counted once.
+    assert ReviewEngine(config=MiraConfig(), llm=mock_llm)._token_usage()["total_tokens"] == 7
