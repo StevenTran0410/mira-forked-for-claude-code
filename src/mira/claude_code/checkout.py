@@ -68,6 +68,20 @@ _BANNED = frozenset(
 )
 
 
+class _HideSignedQuery(logging.Filter):
+    # The tarball redirect carries a token in its query, and httpx logs every URL.
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(
+                a.copy_with(query=None) if isinstance(a, httpx.URL) and "token" in a.params else a
+                for a in record.args
+            )
+        return True
+
+
+logging.getLogger("httpx").addFilter(_HideSignedQuery())
+
+
 @dataclass
 class Checkout:
     id: str

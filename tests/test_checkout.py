@@ -220,3 +220,18 @@ def test_sweep_removes_only_old_checkouts(tmp_path):
 def test_default_dir_is_below_the_index_dir(monkeypatch, tmp_path):
     monkeypatch.setenv("MIRA_INDEX_DIR", str(tmp_path))
     assert co.default_checkout_dir() == os.path.join(str(tmp_path), "checkouts")
+
+
+async def test_a_signed_download_url_is_not_logged(tmp_path, caplog):
+    blob = tarball(entry("ok.py"))
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.host != "files.example":
+            return httpx.Response(302, headers={"location": "https://files.example/a?token=SECRET"})
+        return httpx.Response(200, content=blob)
+
+    caplog.set_level("INFO", logger="httpx")
+    async with open_checkout(tmp_path, blob, transport=httpx.MockTransport(handle)):
+        pass
+    assert "files.example/a" in caplog.text
+    assert "SECRET" not in caplog.text
