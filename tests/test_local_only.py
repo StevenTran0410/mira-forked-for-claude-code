@@ -145,6 +145,20 @@ async def test_nothing_is_written_to_github(world, monkeypatch):
     assert report["published"] is False and report["turns"] > 0 and report["models"]
     assert job.head_sha == github.head_of(APP, number)
     assert job.input_tokens and job.output_tokens and job.findings_posted == 0
+    used = [c["usage"] for c in world.calls()]
+    assert job.input_tokens == sum(
+        u["input_tokens"] + u["cache_read_input_tokens"] + u["cache_creation_input_tokens"]
+        for u in used
+    )
+    assert job.output_tokens == sum(u["output_tokens"] for u in used)
+
+    big = world.github.open_change(
+        APP, OWNER, {"app/big.py": BAD, "app/huge.py": "x = 1\n" * 40_000}, title="Add big"
+    )
+    await world.round()
+    skipped = world.db.get_review_report(world.jobs(big)[0].id)["skipped_files"]
+    assert [f["path"] for f in skipped] == ["app/huge.py"] and skipped[0]["reason"]
+    assert github.writes == []
 
     head = github.commit_change(APP, number, {"app/first.py": BAD + "\nA = 1\n"})
     await world.round()

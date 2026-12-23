@@ -11,6 +11,7 @@ import {
   KeyRound,
   LayoutDashboard,
   ListChecks,
+  Scale,
   LogOut,
   Moon,
   Package,
@@ -75,6 +76,7 @@ const navItems = [
   { to: "/", icon: LayoutDashboard, label: "Dashboard" },
   { to: "/activity", icon: Activity, label: "Activity" },
   { to: "/reviews", icon: ListChecks, label: "Reviews" },
+  { to: "/evaluation", icon: Scale, label: "Evaluation" },
   { to: "/repos", icon: Database, label: "Repositories" },
   { to: "/contributors", icon: Users2, label: "Reviewers", adminOnly: true },
   { to: "/packages", icon: Package, label: "Packages" },
@@ -97,6 +99,7 @@ const settingsSubItems = [
 const PAGE_LABELS: Record<string, string> = {
   activity: "Activity",
   reviews: "Reviews",
+  evaluation: "Evaluation",
   claude: "Claude Code",
   repos: "Repositories",
   contributors: "Reviewers",

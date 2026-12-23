@@ -4,6 +4,10 @@ import { Link, useParams } from "react-router"
 import { toast } from "sonner"
 
 import { StateBadge, Time } from "@/components/dashboard/job-state"
+import {
+  ComparisonCard,
+  ReportFindings,
+} from "@/components/dashboard/report-findings"
 import { Badge } from "@/components/ui/badge"
 import {
   Card,
@@ -25,15 +29,11 @@ import {
   formatDuration,
   formatNumber,
   KIND_LABELS,
+  SEVERITY_STYLES,
   STATE_LABELS,
 } from "@/lib/review-text"
 
 const RETRYABLE = ["paused", "incomplete", "failed", "skipped"]
-
-const SEVERITY_STYLES: Record<string, string> = {
-  blocker: "bg-destructive/10 text-destructive dark:bg-destructive/20",
-  warning: "bg-amber-500/15 text-amber-800 dark:text-amber-300",
-}
 
 export function ReviewDetailPage() {
   const { id = "" } = useParams()
@@ -233,7 +233,17 @@ function ReviewDetail({ id }: { id: string }) {
             </CardContent>
           </Card>
 
-          {job.kind !== "index" && <Findings job={job} />}
+          {job.kind !== "index" &&
+            (job.report?.findings ? (
+              <ReportFindings
+                jobId={job.id}
+                report={job.report}
+                canJudge={!!user?.is_admin}
+              />
+            ) : (
+              <Findings job={job} />
+            ))}
+          {job.kind !== "index" && <ComparisonCard jobId={job.id} />}
         </div>
 
         <div className="min-w-0 space-y-4">
@@ -280,6 +290,8 @@ function ReviewDetail({ id }: { id: string }) {
                       : "—",
                   ],
                   ["Commit", job.head_sha.slice(0, 7) || "—"],
+                  ["Model", [...new Set(job.report?.models)].join(", ") || "—"],
+                  ["Turns", job.report?.turns ?? "—"],
                   ["Input tokens", formatNumber(job.input_tokens)],
                   ["of which cache read", formatNumber(job.cache_read_tokens)],
                   [

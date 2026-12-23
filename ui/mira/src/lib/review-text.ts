@@ -371,3 +371,8 @@ export function formatDuration(seconds: number): string {
   if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`
   return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
 }
+
+export const SEVERITY_STYLES: Record<string, string> = {
+  blocker: "bg-destructive/10 text-destructive dark:bg-destructive/20",
+  warning: "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+}
