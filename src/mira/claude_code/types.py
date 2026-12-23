@@ -44,6 +44,8 @@ class ClaudeResult(BaseModel):
     text: str = ""
     structured: Any = None
     usage: ClaudeUsage = Field(default_factory=ClaudeUsage)
+    # Tool calls plus one. Not what max_turns limits, which counts model replies,
+    # so it can be higher than the limit.
     num_turns: int = 0
     duration_ms: int = 0
 

@@ -3642,3 +3642,57 @@ async def test_files_over_the_count_cap_are_listed_as_skipped(mock_llm: LLMProvi
     engine._review_only_paths = set(result.skipped_paths)
     rest = await engine.review_diff(diff)
     assert rest.reviewed_paths[0] in result.skipped_paths
+
+
+def _new_file(path: str, lines: int, width: int = 80) -> str:
+    body = "".join(f"+x{i} = '{'a' * width}'\n" for i in range(lines))
+    return f"diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{lines} @@\n{body}"
+
+
+async def test_default_limits_cover_a_large_pull_request(mock_llm: LLMProvider):
+    # 140 files, 8k changed lines, one file of about 110k characters.
+    diff = _new_file("big.py", 1200) + "".join(_new_file(f"m{i}.py", 49) for i in range(139))
+    mock_llm.count_tokens.side_effect = lambda text: len(text) // 4
+    engine = ReviewEngine(config=MiraConfig(), llm=mock_llm, dry_run=True)
+
+    result = await engine.review_diff(diff)
+
+    assert result.skipped_paths == []
+    assert result.reviewed_files == 140
+    assert result.total_chunks > 1
+
+
+@pytest.mark.parametrize("limits", [{"max_files": 1}, {"max_file_size": 500}])
+async def test_the_summary_says_which_files_were_skipped(mock_llm: LLMProvider, limits):
+    diff = _new_file("small.py", 1) + _new_file("large.py", 20)
+    config = MiraConfig(
+        filter={k: v for k, v in limits.items() if k == "max_files"},
+        review={k: v for k, v in limits.items() if k != "max_files"},
+    )
+    result = await ReviewEngine(config=config, llm=mock_llm, dry_run=True).review_diff(diff)
+
+    [path] = result.skipped_paths
+    assert "1 of 2 files not reviewed" in result.summary
+    assert path in result.summary
+    assert result.skipped_reasons[path]
+
+
+async def test_files_all_over_the_size_limit_are_named(mock_llm: LLMProvider):
+    config = MiraConfig(review={"max_file_size": 10})
+    engine = ReviewEngine(config=config, llm=mock_llm, dry_run=True)
+
+    result = await engine.review_diff(_new_file("large.py", 20))
+
+    assert result.skipped_paths == ["large.py"]
+    assert "large.py" in result.summary
+
+
+async def test_token_totals_include_the_other_providers(mock_llm: LLMProvider):
+    indexing = MagicMock()
+    indexing.usage = {"prompt_tokens": 900, "completion_tokens": 100, "total_tokens": 1000}
+    engine = ReviewEngine(config=MiraConfig(), llm=mock_llm, indexing_llm=indexing)
+    mock_llm.usage = {"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7}
+
+    assert engine._token_usage()["total_tokens"] == 1007
+    # The same provider in two roles is counted once.
+    assert ReviewEngine(config=MiraConfig(), llm=mock_llm)._token_usage()["total_tokens"] == 7

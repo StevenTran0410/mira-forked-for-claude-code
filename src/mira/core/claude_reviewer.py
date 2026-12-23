@@ -62,7 +62,14 @@ For every finding give one verdict:
 to the repository root and the line that proves it.
 - rejected: the code shows the claim is wrong.
 - uncertain: you could not prove it either way.
-Answer every index exactly once."""
+Answer every index exactly once.
+
+The findings come from separate reviewers, so one defect may be listed twice. When two \
+findings are the same defect, so that one fix resolves both, keep the one whose text is \
+clearer and set `duplicate_of` on the other to the index of the kept one; give both the \
+same evidence file. Leave `duplicate_of` null everywhere else. Similar wording, the same \
+file or the same kind of mistake in another place is not the same defect. When unsure, \
+leave it null."""
 
 _VERIFY_SCHEMA = {
     "type": "object",
@@ -75,6 +82,7 @@ _VERIFY_SCHEMA = {
                     "index": {"type": "integer"},
                     "verdict": {"type": "string", "enum": [CONFIRMED, REJECTED, UNCERTAIN]},
                     "reason": {"type": "string"},
+                    "duplicate_of": {"type": ["integer", "null"]},
                     "evidence": {
                         "type": ["object", "null"],
                         "properties": {
@@ -112,6 +120,7 @@ class Verdict:
     reason: str = "no verdict"
     path: str = ""
     line: int = 0
+    duplicate_of: int | None = None
 
 
 def _data_block(tag: str, text: str) -> str:
@@ -211,6 +220,7 @@ def _verdicts(structured: Any, count: int, root: Path) -> list[Verdict]:
             item["reason"],
             str(evidence.get("path") or ""),
             line if isinstance(line, int) else 0,
+            item.get("duplicate_of"),
         )
         if verdict.verdict == CONFIRMED and not (
             verdict.path and _line_exists(root, verdict.path, verdict.line)

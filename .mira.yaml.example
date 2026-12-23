@@ -86,8 +86,8 @@ filter:
   #   org/mobile: ["develop", "release/*"]
   # Skip deleted files
   exclude_deleted: true
-  # Maximum number of files to review
-  max_files: 50
+  # Maximum number of files to review; the rest are listed as skipped
+  max_files: 200
 
 # Who may invoke interactive @-mention commands (review, review-rest, help,
 # pause, resume, reject, and free-form questions). Independent of the
@@ -131,8 +131,11 @@ review:
   python_call_verification: false
   # Lines of context around hunks
   context_lines: 3
-  # Maximum diff size in characters
-  max_diff_size: 50000
+  # Maximum diff size in characters. The defaults cover about 140 files and 8k
+  # changed lines: the diff is split into chunks of llm.max_context_tokens.
+  max_diff_size: 1000000
+  # A file whose diff is longer than this is skipped
+  max_file_size: 150000
   # Only flag critical problems/bugs (false = also suggest improvements)
   focus_only_on_problems: false
   # Include a summary comment

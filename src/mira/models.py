@@ -510,6 +510,8 @@ class ReviewResult:
     # Surfaced in the walkthrough banner so @<bot> review-rest can target the rest.
     reviewed_paths: list[str] = field(default_factory=list)
     skipped_paths: list[str] = field(default_factory=list)
+    # Why each of them was left out, by path.
+    skipped_reasons: dict[str, str] = field(default_factory=dict)
     total_paths: list[str] = field(default_factory=list)
     # Chunks that produced no usable structured review. Kept separate from
     # size-skipped paths so the walkthrough can say "incomplete" rather than
