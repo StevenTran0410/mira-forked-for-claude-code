@@ -3623,3 +3623,22 @@ class TestOpenThreadKeyIssues:
             is_outdated=True,
         )
         assert _with_open_thread_issues([], [outdated]) == []
+
+
+async def test_files_over_the_count_cap_are_listed_as_skipped(mock_llm: LLMProvider):
+    diff = "".join(
+        f"diff --git a/f{i}.py b/f{i}.py\n--- a/f{i}.py\n+++ b/f{i}.py\n@@ -1 +1 @@\n-a\n+b\n"
+        for i in range(3)
+    )
+    engine = ReviewEngine(config=MiraConfig(filter={"max_files": 1}), llm=mock_llm, dry_run=True)
+
+    result = await engine.review_diff(diff)
+
+    assert result.reviewed_files == 1
+    assert len(result.skipped_paths) == 2
+    assert sorted(result.total_paths) == ["f0.py", "f1.py", "f2.py"]
+
+    # review-rest asks for exactly the paths left over.
+    engine._review_only_paths = set(result.skipped_paths)
+    rest = await engine.review_diff(diff)
+    assert rest.reviewed_paths[0] in result.skipped_paths

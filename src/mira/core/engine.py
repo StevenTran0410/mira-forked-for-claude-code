@@ -1897,8 +1897,11 @@ class ReviewEngine:
                 skip_code="no_reviewable_files",
             )
 
-        filtered = filter_files(patch.files, self.config.filter)
-        if not filtered:
+        # Cap here, not in the filter, so files over it are listed as skipped.
+        eligible = filter_files(
+            patch.files, self.config.filter.model_copy(update={"max_files": len(patch.files)})
+        )
+        if not eligible:
             return ReviewResult(
                 summary="All files were filtered out.",
                 skipped_reason="All files matched exclusion rules",
@@ -1906,6 +1909,10 @@ class ReviewEngine:
             )
 
         only_paths = getattr(self, "_review_only_paths", None)
+        # review-rest must reach the files an earlier pass left over the cap.
+        wanted = [f for f in eligible if only_paths is None or f.path in only_paths]
+        filtered = wanted[: self.config.filter.max_files]
+        over_cap = [f.path for f in wanted[self.config.filter.max_files :]]
         selected, skipped = _select_files_by_priority(
             filtered,
             max_total_size=self.config.review.max_diff_size,
@@ -1919,7 +1926,8 @@ class ReviewEngine:
                 skip_code="size_limits",
             )
 
-        all_paths = [f.path for f in filtered]
+        skipped += [(p, "file count limit reached") for p in over_cap]
+        all_paths = [f.path for f in eligible]
         selected_paths = [f.path for f in selected]
         skipped_paths_only = [p for p, _reason in skipped]
 
