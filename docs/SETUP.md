@@ -169,6 +169,17 @@ When Claude reports the usage limit, all Claude work pauses. Jobs show **Paused*
 is posted, and they resume by themselves after the reset time (30 minutes if none is reported).
 An admin can use **Resume now** under Settings > Claude Code.
 
+## Review limits
+
+By default one review takes up to 200 files (`filter.max_files`), 1,000,000 characters of diff
+(`review.max_diff_size`) and 150,000 characters for one file (`review.max_file_size`), which
+covers a pull request of about 140 files and 8,000 changed lines. A large diff is split into
+chunks, one Claude run each, so it costs more usage. Skipped files are listed with the reason,
+the review is marked incomplete, and `review-rest` reviews them.
+
+The turn limit (`claude.review_max_turns`) counts Claude's replies in one run. A reply may hold
+several tool calls, so the number of tool calls can be higher than the limit.
+
 ## Costs and usage
 
 **Reviews** shows tokens and a cost estimate, per job and for the last 24 hours, 7 days and 30 days. In subscription

@@ -155,7 +155,7 @@ class FilterConfig(BaseModel):
         ]
     )
     exclude_deleted: bool = True
-    max_files: int = 50
+    max_files: int = 200
     # Only auto-review PRs whose author (payload `sender.login` /
     # `user.username`) is in this list. Empty list = review all (default).
     # Bot-self events are always excluded regardless of this list.
@@ -265,10 +265,10 @@ class ReviewConfig(BaseModel):
     # files are ranked by priority and the lowest-priority files are skipped
     # until the diff fits. Skipped files are listed in the walkthrough so the
     # user can invoke `@<bot> review-rest` to review them.
-    max_diff_size: int = 250_000
+    max_diff_size: int = 1_000_000
     # Per-file size cap. A single huge file (lockfile, generated SDK, etc.)
     # gets skipped before chunking even starts.
-    max_file_size: int = 50_000
+    max_file_size: int = 150_000
     # Hard ceiling on chunks per single review pass. If the diff would split
     # into more chunks, only the top-priority N are reviewed; the rest are
     # listed as skipped.
