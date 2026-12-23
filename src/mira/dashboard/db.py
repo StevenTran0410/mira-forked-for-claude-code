@@ -261,6 +261,23 @@ CREATE TABLE IF NOT EXISTS review_jobs (
 CREATE INDEX IF NOT EXISTS idx_review_jobs_state ON review_jobs(state, resume_at);
 CREATE INDEX IF NOT EXISTS idx_review_jobs_pr ON review_jobs(platform, owner, repo, pr_number);
 
+-- What a run found, as JSON, and a person's verdict on each finding.
+CREATE TABLE IF NOT EXISTS review_reports (
+    job_id INTEGER PRIMARY KEY,
+    report TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS finding_verdicts (
+    platform TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    pr_number INTEGER NOT NULL,
+    finding_id TEXT NOT NULL,
+    verdict TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (platform, owner, repo, pr_number, finding_id)
+);
+
 CREATE TABLE IF NOT EXISTS poll_state (
     repo TEXT NOT NULL,
     kind TEXT NOT NULL,
@@ -482,6 +499,23 @@ CREATE TABLE IF NOT EXISTS review_jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_review_jobs_state ON review_jobs(state, resume_at);
 CREATE INDEX IF NOT EXISTS idx_review_jobs_pr ON review_jobs(platform, owner, repo, pr_number);
+
+-- What a run found, as JSON, and a person's verdict on each finding.
+CREATE TABLE IF NOT EXISTS review_reports (
+    job_id INTEGER PRIMARY KEY,
+    report TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS finding_verdicts (
+    platform TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    pr_number INTEGER NOT NULL,
+    finding_id TEXT NOT NULL,
+    verdict TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (platform, owner, repo, pr_number, finding_id)
+);
 
 CREATE TABLE IF NOT EXISTS poll_state (
     repo TEXT NOT NULL,
@@ -1378,6 +1412,9 @@ class AppDatabase:
             "AND repos.owner = review_jobs.owner AND repos.repo = review_jobs.repo)",
             (installation_id,),
         )
+        self._write(
+            "DELETE FROM review_reports WHERE job_id NOT IN (SELECT id FROM review_jobs)", ()
+        )
         with self._skip_writer(deleting=True) as execute:
             repos = execute(
                 "SELECT DISTINCT LOWER(owner || '/' || repo) FROM repos "
@@ -1413,6 +1450,13 @@ class AppDatabase:
         self.unregister_repo(owner, repo, platform)
         self._write(
             "DELETE FROM review_jobs WHERE platform = ? AND owner = ? AND repo = ?",
+            (platform, owner, repo),
+        )
+        self._write(
+            "DELETE FROM review_reports WHERE job_id NOT IN (SELECT id FROM review_jobs)", ()
+        )
+        self._write(
+            "DELETE FROM finding_verdicts WHERE platform = ? AND owner = ? AND repo = ?",
             (platform, owner, repo),
         )
         try:
@@ -2410,6 +2454,53 @@ class AppDatabase:
             f"SELECT state, COUNT(*), {sums} FROM review_jobs WHERE created_at >= ? GROUP BY state",
             (since,),
         )
+
+    def all_review_jobs(self) -> list[ReviewJob]:
+        return self._jobs("ORDER BY created_at, id")
+
+    def set_review_report(self, job_id: int, report: dict[str, Any]) -> None:
+        self._write(
+            "INSERT INTO review_reports (job_id, report) VALUES (?, ?) "
+            "ON CONFLICT(job_id) DO UPDATE SET report = excluded.report",
+            (job_id, json.dumps(report)),
+        )
+
+    def get_review_report(self, job_id: int) -> dict[str, Any] | None:
+        rows = self._job_rows("SELECT report FROM review_reports WHERE job_id = ?", (job_id,))
+        return json.loads(rows[0][0]) if rows else None
+
+    def review_reports(self) -> dict[int, dict[str, Any]]:
+        rows = self._job_rows("SELECT job_id, report FROM review_reports", ())
+        return {job_id: json.loads(report) for job_id, report in rows}
+
+    def set_finding_verdict(
+        self, job: ReviewJob, finding_id: str, verdict: str | None, note: str = ""
+    ) -> None:
+        key = (job.platform, job.owner, job.repo, job.pr_number, finding_id)
+        if verdict is None:
+            self._write(
+                "DELETE FROM finding_verdicts WHERE platform = ? AND owner = ? AND repo = ? "
+                "AND pr_number = ? AND finding_id = ?",
+                key,
+            )
+            return
+        self._write(
+            "INSERT INTO finding_verdicts "
+            "(platform, owner, repo, pr_number, finding_id, verdict, note) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(platform, owner, repo, pr_number, finding_id) "
+            "DO UPDATE SET verdict = excluded.verdict, note = excluded.note",
+            (*key, verdict, note),
+        )
+
+    def finding_verdicts(self) -> dict[tuple, dict[str, str]]:
+        """Keyed by (platform, owner, repo, pr_number, finding_id)."""
+        rows = self._job_rows(
+            "SELECT platform, owner, repo, pr_number, finding_id, verdict, note "
+            "FROM finding_verdicts",
+            (),
+        )
+        return {tuple(row[:5]): {"verdict": row[5], "note": row[6]} for row in rows}
 
     def wake_usage_limited_jobs(self, now: float) -> int:
         """Make jobs waiting on the usage limit due at once."""

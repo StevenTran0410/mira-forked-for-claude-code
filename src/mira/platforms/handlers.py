@@ -22,6 +22,7 @@ from mira.core.engine import ReviewEngine, usage_limit_notice
 from mira.core.review_status import tracker as review_tracker  # noqa: F401 - public here
 from mira.dashboard.db import redact
 from mira.dashboard.models_config import llm_config_for
+from mira.deployment import local_only
 from mira.exceptions import UsageLimitError
 from mira.index.store import IndexStore
 from mira.llm import create_llm
@@ -235,6 +236,8 @@ async def run_pr_command(
     config = load_config()
 
     command = classify_command(question, [])
+    if command not in {"review", "review_rest"} and local_only():
+        return  # the answer could not be posted, so no model call either
     lookup_errors: list[Exception] = []
     if not await is_command_allowed(
         config,
@@ -398,6 +401,8 @@ async def run_thread_reply(
     feedback signal (same learning signal as an explicit reject); ``question``
     → answer, leave open; ``agreement`` / ``other`` → acknowledge, leave open.
     """
+    if local_only():
+        return
     config = load_config()
     if not await is_command_allowed(
         config,

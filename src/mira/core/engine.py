@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from mira.branding import DEFAULT_MENTION, SHORT_NAME
+from mira.deployment import local_only
 
 if TYPE_CHECKING:
     from mira.claude_code.checkout import Checkout
@@ -646,7 +647,7 @@ class ReviewEngine:
         self.security_llm = security_llm or llm
         self.provider = provider
         self.bot_name = bot_name
-        self.dry_run = dry_run
+        self.dry_run = dry_run or local_only()
         # `_jit_needed` (per-PR: index has no summaries for *this PR's* files)
         # is not the same as `_index_was_empty` (whole-repo: no data at all).
         # Only the latter drives the user-visible "your repo isn't indexed" nudge.
