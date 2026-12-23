@@ -169,6 +169,27 @@ When Claude reports the usage limit, all Claude work pauses. Jobs show **Paused*
 is posted, and they resume by themselves after the reset time (30 minutes if none is reported).
 An admin can use **Resume now** under Settings > Claude Code.
 
+## Local only: review without publishing
+
+Set `MIRA_LOCAL_ONLY=1` in `.env`, or turn **Local only** on under Settings > Claude Code (the
+`.env` setting wins: the dashboard cannot turn it off). Pull requests are reviewed as usual and
+nothing is written to GitHub: no comments, reviews, checks, labels, replies or description edits.
+Comment commands other than `review` and `review-rest` are ignored. A request guard refuses every
+write to the code host, so an App with only **Read** permissions on Metadata, Contents, Pull
+requests and Issues is enough.
+
+`MIRA_REPOS=owner/name,owner/other` limits an App that is installed on many repositories.
+Repositories outside the list are not listed, reviewed or indexed.
+
+To judge the reviews, open one under **Reviews** and mark each finding *Valid*, *Wrong* or
+*Trivial*. **Evaluation** shows the totals per week and per repository. To read another reviewer
+bot's comments beside a review, enter its login under Settings > Claude Code.
+
+## Address ranges
+
+The two compose networks use `10.213.0.0/24` and `10.213.1.0/24`. If that collides with a network
+of yours, set `MIRA_SUBNET_RUNNER` and `MIRA_SUBNET_DB` in `.env`.
+
 ## Review limits
 
 By default one review takes up to 200 files (`filter.max_files`), 1,000,000 characters of diff
