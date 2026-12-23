@@ -3300,6 +3300,7 @@ class TestIncrementalWalkthroughScope:
         mock_db.get_last_reviewed_sha = MagicMock(return_value=last_sha)
         mock_db.get_repo = MagicMock(return_value=None)
         mock_db.set_last_reviewed_sha = MagicMock()
+        mock_db.get_setting = MagicMock(return_value=None)
         monkeypatch.setattr("mira.dashboard.api._app_db", mock_db)
 
         async def fake_internal(self, diff_text, **kwargs):

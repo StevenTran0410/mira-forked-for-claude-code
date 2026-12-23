@@ -677,7 +677,7 @@ class ReviewEngine:
         self.security_llm = security_llm or llm
         self.provider = provider
         self.bot_name = bot_name
-        self.dry_run = dry_run or local_only()
+        self.dry_run = dry_run or (provider is not None and local_only())
         # `_jit_needed` (per-PR: index has no summaries for *this PR's* files)
         # is not the same as `_index_was_empty` (whole-repo: no data at all).
         # Only the latter drives the user-visible "your repo isn't indexed" nudge.

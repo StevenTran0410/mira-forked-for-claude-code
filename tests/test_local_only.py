@@ -234,9 +234,7 @@ async def test_webhook_events_of_other_repositories_are_dropped(world, monkeypat
         "repository": {"full_name": OTHER, "name": "unlisted", "owner": {"login": "acme"}},
         "pull_request": {"number": 1, "head": {"sha": "a"}},
     }
-    status = await webhook.dispatch_github_event(
-        "pull_request", payload, world.auth, BOT, tasks
-    )
+    status = await webhook.dispatch_github_event("pull_request", payload, world.auth, BOT, tasks)
 
     assert status == "ignored"
     tasks.add_task.assert_not_called()

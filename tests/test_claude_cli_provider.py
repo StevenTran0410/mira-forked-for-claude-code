@@ -107,6 +107,7 @@ async def test_usage(fake_claude, tmp_path):
         "cache_read_tokens": 2000,
         "cache_write_tokens": 400,
         "calls": 2,
+        "turns": 2,
     }
 
 
