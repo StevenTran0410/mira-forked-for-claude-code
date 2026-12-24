@@ -134,3 +134,28 @@ def test_code_values_keep_their_bytes_unless_they_could_break_out():
     assert value["suggestion"] == "@property" and value["path"] == "a/@types/x"
     assert value["body"] == "@\u200bme" and value["l"] == ["@\u200bz"]
     assert "@\u200bteam" in clean_value({"suggestion": "x\n```\n@team"})["suggestion"]
+
+
+async def test_many_findings_are_checked_in_groups_by_file(setup, monkeypatch):
+    reviewer, checkout, _ = setup
+    asked = []
+
+    async def ask(_model, _system, prompt, _schema, _checkout):
+        listed = prompt.split("## Findings\n", 1)[1].split("\n\n## Diff", 1)[0]
+        found = json.loads(listed)
+        asked.append(sorted({f["path"] for f in found}))
+        last = len(found) - 1
+        return {
+            "verdicts": [
+                verdict(i) | {"duplicate_of": last if not i else None} for i in range(len(found))
+            ]
+        }
+
+    monkeypatch.setattr(reviewer, "_ask", ask)
+    findings = [comment() for _ in range(20)]
+    for i, finding in enumerate(findings):
+        finding.path = ("b.py", "a.py")[i % 2]
+    verdicts = await reviewer.verify(findings, FILES, checkout)
+    assert asked == [["a.py"], ["b.py"]] and len(verdicts) == 20
+    # Positions of a group are turned back into positions of the whole list.
+    assert (verdicts[0].duplicate_of, verdicts[1].duplicate_of) == (18, 19)

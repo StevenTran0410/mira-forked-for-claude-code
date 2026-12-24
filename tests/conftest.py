@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Shared test fixtures."""
 
 from __future__ import annotations
@@ -157,3 +157,11 @@ def fake_claude(tmp_path: Path):
     from tests.fakes.fake_claude import install
 
     return install(tmp_path / "fake-claude")
+
+
+@pytest.fixture(autouse=True)
+def _no_provider_left_over(monkeypatch):
+    """An app built by an earlier test must not let a later one reach a code host."""
+    from mira.platforms import review_jobs
+
+    monkeypatch.setattr(review_jobs, "_provider_factories", {})

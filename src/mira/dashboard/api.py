@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """FastAPI dashboard API for the Mira UI."""
 
 from __future__ import annotations
@@ -123,6 +123,10 @@ class RepoListItem(BaseModel):
     installation_id: int = 0
     error: str = ""
     last_indexed: str | None = None
+    # What the code map holds now, and what the setup asks for ("" = default branch).
+    indexed_ref: str = ""
+    indexed_commit: str = ""
+    chosen_ref: str = ""
 
 
 class SymbolModel(BaseModel):
@@ -1431,6 +1435,8 @@ import mira.dashboard.routers.admin  # noqa: E402,F401
 import mira.dashboard.routers.claude  # noqa: E402,F401
 import mira.dashboard.routers.core  # noqa: E402,F401
 import mira.dashboard.routers.evaluation  # noqa: E402,F401
+import mira.dashboard.routers.findings  # noqa: E402,F401
+import mira.dashboard.routers.knowledge  # noqa: E402,F401
 import mira.dashboard.routers.relationships  # noqa: E402,F401
 import mira.dashboard.routers.rules  # noqa: E402,F401
 import mira.dashboard.routers.vulnerabilities  # noqa: E402,F401

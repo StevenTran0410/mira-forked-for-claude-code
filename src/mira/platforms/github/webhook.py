@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """GitHub webhook: signature check, event dispatch, and GitHub-specific
 handlers (PRs, comments, installations, push indexing)."""
 
@@ -1412,6 +1412,13 @@ async def handle_push_index(
                 repo_record.status if repo_record else "not registered",
             )
             on_skip(SkipReason.INDEX_STATUS)
+            return
+
+        from mira.kb.jobs import repo_setup
+
+        # The index holds what a person chose, not this branch.
+        if repo_setup("github", owner, repo_name).ref not in ("", default_branch):
+            on_skip(SkipReason.DEFAULT_BRANCH)
             return
 
         # Extract changed and removed paths from commits

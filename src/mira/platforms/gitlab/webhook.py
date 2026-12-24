@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """GitLab webhook handling: token verification, event normalization, handlers.
 
 GitLab's webhook shape differs from GitHub's (``X-Gitlab-Token`` shared-secret

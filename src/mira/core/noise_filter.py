@@ -1,3 +1,4 @@
+# Modified by the Perspecular project; see NOTICE.
 """Noise filtering pipeline for review comments."""
 
 from __future__ import annotations
@@ -104,6 +105,7 @@ def _is_duplicate(
 def _deduplicate(
     comments: list[ReviewComment],
     title_threshold: float = 0.6,
+    across_files: bool = True,
 ) -> list[ReviewComment]:
     """Remove duplicate comments using composite similarity."""
     if not comments:
@@ -111,7 +113,8 @@ def _deduplicate(
 
     kept: list[ReviewComment] = []
     for comment in comments:
-        if not any(_is_duplicate(comment, existing, title_threshold) for existing in kept):
+        rivals = kept if across_files else [c for c in kept if c.path == comment.path]
+        if not any(_is_duplicate(comment, existing, title_threshold) for existing in rivals):
             kept.append(comment)
 
     return kept
@@ -121,6 +124,8 @@ def filter_noise(
     comments: list[ReviewComment],
     config: FilterConfig,
     review_round: int = 1,
+    *,
+    across_files: bool = True,
 ) -> list[ReviewComment]:
     """Apply the full noise filtering pipeline.
 
@@ -159,7 +164,8 @@ def filter_noise(
     result = [c for c in comments if c.confidence >= _floor(c)]
     result = [c for c in result if c.severity >= min_severity]
     result.sort(key=lambda c: (c.severity, c.confidence), reverse=True)
-    result = _deduplicate(result)
+    # The same mistake in two files is two defects where a verify pass judges duplicates.
+    result = _deduplicate(result, across_files=across_files)
 
     # Split: blockers + warnings always post; suggestions + nitpicks share
     # the cap so they can't drown out real findings.

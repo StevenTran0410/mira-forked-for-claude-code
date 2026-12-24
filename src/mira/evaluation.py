@@ -14,9 +14,13 @@ _REVIEWS = ("review", "review_rest")
 _DONE = ("completed", "incomplete")
 
 
-def finding_id(path: str, title: str, existing_code: str = "") -> str:
-    """Without the line, so a verdict survives a push that only moves the code."""
-    key = "\0".join((path, title, existing_code.strip()))
+def finding_id(path: str, title: str, existing_code: str = "", *, by_title: bool = False) -> str:
+    """Path and code, so it survives moved lines and another wording of the same defect.
+
+    ``by_title`` separates a second defect on the same code, and one without any code.
+    """
+    code = " ".join(existing_code.split())
+    key = "\0".join((path, title if by_title or not code else "", code))
     return hashlib.sha1(key.encode(), usedforsecurity=False).hexdigest()[:16]
 
 
@@ -30,8 +34,10 @@ def _finding(c: ReviewComment, verification: str, reason: str) -> dict[str, Any]
         "category": c.category,
         "title": c.title,
         "body": c.body,
+        "existing_code": c.existing_code,
         "suggestion": c.suggestion or "",
         "confidence": c.confidence,
+        "pass": c.source_pass,
         "verification": verification,
         "verification_reason": reason,
     }
@@ -49,9 +55,16 @@ def findings_of(result: ReviewResult) -> dict[str, Any]:
             return _finding(c, "not_checked", "")
         return _finding(c, check["verdict"], check["reason"].partition(": ")[2])
 
+    findings: list[dict[str, Any]] = []
+    for c in [*result.comments, *result.unverified_findings]:
+        found = entry(c)
+        if any(f["id"] == found["id"] for f in findings):
+            found["id"] = finding_id(c.path, c.title, c.existing_code, by_title=True)
+        findings.append(found)
+
     return {
         # Uncertain ones would not be posted, but they are part of what the reviewer found.
-        "findings": [entry(c) for c in [*result.comments, *result.unverified_findings]],
+        "findings": findings,
         "rejected": [
             {k: a[k] for k in ("path", "line", "title", "reason")}
             for a in checks.values()
@@ -63,6 +76,8 @@ def findings_of(result: ReviewResult) -> dict[str, Any]:
         ],
         "failed_files": sorted(result.failed_paths),
         "drafted": result.drafted_count,
+        "fixed": result.fixed_findings,
+        "outdated_statements": result.outdated_statements,
     }
 
 

@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """GitHub provider using PyGithub."""
 
 from __future__ import annotations
@@ -1011,34 +1011,6 @@ class GitHubProvider(BaseProvider):
             sum(1 for t in threads if t.is_outdated),
         )
         return threads
-
-    async def get_comments_by(
-        self, owner: str, repo: str, number: int, login: str
-    ) -> dict[str, list[dict[str, Any]]]:
-        """One author's line comments and general comments on a pull request. Reads only."""
-        wanted = _normalize_login(login)
-        gh = self._make_client(await self._resolve_token())
-
-        @_retry_transient
-        def _fetch() -> dict[str, list[dict[str, Any]]]:
-            pr = gh.get_repo(f"{owner}/{repo}").get_pull(number)
-
-            def mine(items: Any) -> list[Any]:
-                return [i for i in items if i.user and _normalize_login(i.user.login) == wanted]
-
-            inline = [
-                {"path": c.path, "line": c.line or c.original_line, "body": c.body or ""}
-                for c in mine(pr.get_review_comments())
-                if not c.in_reply_to_id
-            ]
-            general = [
-                {"body": c.body}
-                for c in mine([*pr.get_issue_comments(), *pr.get_reviews()])
-                if c.body
-            ]
-            return {"inline": inline, "general": general}
-
-        return await asyncio.to_thread(_fetch)
 
     async def get_pr_description(self, pr_info: PRInfo) -> str:
         token = await self._resolve_token()

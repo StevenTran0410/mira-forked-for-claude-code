@@ -308,7 +308,7 @@ def test_no_get_route_returns_a_secret(tmp_path, monkeypatch):
     set_pause(time.time() + 600, f"limit {token}")
     job = db.create_review_job(**PR, pr_number=1, state="failed", reason=f"boom {token}")
     values = {"owner": "acme", "repo": "app", "job_id": job.id, "pr_number": 1}
-    values |= {"webhook_id": "none", "login": "x", "rule_id": 1}
+    values |= {"webhook_id": "none", "login": "x", "rule_id": 1, "book_id": 1, "audit_id": 1}
 
     checked = 0
     for route in api.router.routes + app.routes:

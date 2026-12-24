@@ -91,7 +91,11 @@ function ClaudeSettingsContent() {
         const value = text.trim()
         if (value === "" || value === DEFAULT) return [key, null]
         if (key in NUMBERS) return [key, Number(value)]
-        if (key === "polling_enabled" || key === "local_only")
+        if (
+          key === "polling_enabled" ||
+          key === "local_only" ||
+          key === "second_look"
+        )
           return [key, value === "on"]
         return [key, value]
       })
@@ -301,6 +305,15 @@ function ClaudeSettingsContent() {
                   data.facts.effort_values.map((v) => [v, v])
                 )}
                 {field(
+                  "second_look",
+                  "Second reader",
+                  "Goes through every changed function with other questions. It can cost more than the first reading.",
+                  [
+                    ["on", "On"],
+                    ["off", "Off"],
+                  ]
+                )}
+                {field(
                   "review_max_turns",
                   "Turn limit",
                   "5 to 200 turns per model run."
@@ -341,11 +354,6 @@ function ClaudeSettingsContent() {
                       ["off", "Off"],
                     ]
                   )
-                )}
-                {field(
-                  "compare_bot",
-                  "Compare with reviewer bot",
-                  "Its login, for example some-bot[bot]. Its comments are shown beside each review."
                 )}
               </div>
               {saveRow}

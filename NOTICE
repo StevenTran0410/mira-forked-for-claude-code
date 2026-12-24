@@ -1,5 +1,5 @@
-Mira forked for Claude Code
-https://github.com/StevenTran0410/mira-forked-for-claude-code
+Perspecular
+https://github.com/StevenTran0410/perspecular
 
 This product is a modified version of Mira, Copyright the Mira Contributors,
 Apache License 2.0.
@@ -20,6 +20,8 @@ Changes from the base commit
 - Fixes for the large-repository dashboard page and for partial indexes.
 - GitHub polling for hosts without a public webhook address.
 - Additional dashboard pages and a Compose setup.
+- Parser-based code index, checked wiki pages and diagrams, repository audit,
+  merge gate commands and an MCP server for coding agents.
 - Renamed product, new mark, vendor screenshots, benchmark graphics, release
   workflows and deploy templates removed.
 
@@ -30,6 +32,9 @@ a comment and are listed here instead:
 - src/mira/llm/providers.json
 - ui/mira/tsconfig.app.json
 - ui/mira/tsconfig.node.json
+- ui/mira/package.json
+- ui/mira/package-lock.json
+- uv.lock
 
 Contributions from upstream pull requests
 -----------------------------------------

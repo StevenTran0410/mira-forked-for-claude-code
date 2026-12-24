@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Authorization for interactive @-mention commands.
 
 Auto-review is governed by ``filter.allowed_authors`` / ``blocked_authors``.

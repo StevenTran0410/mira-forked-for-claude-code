@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 BASE_COMMIT = "96f89e319131a8cecf015c9fd55340ea79b3208e"
-NOTICE = "Modified by the Mira forked for Claude Code project; see NOTICE."
+NOTICE = "Modified by the Perspecular project; see NOTICE."
 # The licence text stays verbatim.
 EXEMPT = {"LICENSE", "NOTICE"}
 

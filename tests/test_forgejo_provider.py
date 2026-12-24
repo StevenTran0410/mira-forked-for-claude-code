@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Tests for the Forgejo provider API (permissions and check runs).
 
 Forgejo has no Checks API; check runs are adapted onto commit statuses.
@@ -208,7 +208,7 @@ class TestCheckRuns:
         assert captured["url"].endswith("/repos/o/r/statuses/deadbeef")
         assert captured["json"] == {
             "state": "pending",
-            "context": "Mira fork",
+            "context": "Perspecular",
             "description": "Mira is analyzing your code changes…",
             "target_url": "https://codeberg.example.org/o/r/pulls/1",
         }
@@ -234,7 +234,7 @@ class TestCheckRuns:
             )
         assert captured["url"].endswith("/repos/o/r/statuses/deadbeef")
         assert captured["json"]["state"] == "success"
-        assert captured["json"]["context"] == "Mira fork"
+        assert captured["json"]["context"] == "Perspecular"
 
     @pytest.mark.asyncio
     async def test_finish_failure_and_neutral_states(self):
@@ -251,7 +251,7 @@ class TestCheckRuns:
             await provider.finish_check_run(pr_info, 0, "neutral", summary="Warnings")
         # Forgejo statuses have no neutral state: neutral renders as success.
         assert [j["state"] for j in seen] == ["failure", "success"]
-        assert all(j["context"] == "Mira fork" for j in seen)
+        assert all(j["context"] == "Perspecular" for j in seen)
         assert seen[0]["description"] == "It failed"
 
     @pytest.mark.asyncio

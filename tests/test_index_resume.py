@@ -225,6 +225,8 @@ async def test_resume_takes_the_app_installation_token(env, monkeypatch):
     env.db.register_repo("grp", "one", 7)
     env.db.set_repo_status("grp", "one", "incomplete")
     seen = []
+    # The synthetic app cannot download a code map; only the token matters here.
+    monkeypatch.setattr("mira.index.indexer.open_index", AsyncMock(return_value=None))
     monkeypatch.delenv("GITHUB_TOKEN")
     monkeypatch.setattr(
         "mira.platforms.fetch.make_fetcher", lambda *args: seen.append(args) or Fetcher()

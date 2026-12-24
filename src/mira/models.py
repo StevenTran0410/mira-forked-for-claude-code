@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Shared data models for Mira."""
 
 from __future__ import annotations
@@ -528,6 +528,10 @@ class ReviewResult:
     # Draft findings self-critique graded "plausible" but did not post. Shown
     # in the walkthrough only with review.show_unverified_findings.
     unverified_findings: list[ReviewComment] = field(default_factory=list)
+    # Earlier findings a recheck found repaired: {"id", "title", "path", "reason"}.
+    fixed_findings: list[dict] = field(default_factory=list)
+    # Wiki statements whose source this change touched: {"page", "slug", "text", "path"}.
+    outdated_statements: list[dict] = field(default_factory=list)
     # Round 2+ reviews the diff from the last reviewed commit; this is that
     # commit (empty for a full review) and the file count of the whole PR, so
     # the walkthrough footer and check run can say "25 files in PR · 5 reviewed

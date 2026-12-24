@@ -1,4 +1,4 @@
-// Modified by the Mira forked for Claude Code project; see NOTICE.
+// Modified by the Perspecular project; see NOTICE.
 import { SHORT_NAME } from "@/lib/branding"
 import { ChevronLeft } from "lucide-react"
 import { Link, useParams } from "react-router"

@@ -33,7 +33,7 @@ MODEL_ALIASES = ["sonnet", "opus", "haiku"]
 EFFORT_VALUES = list(get_args(get_args(ClaudeSettings.model_fields["effort"].annotation)[0]))
 
 # Pydantic's text for these is a regular expression.
-_FIELD_MESSAGES = {"account": "Not a GitHub user name", "compare_bot": "Not a GitHub bot name"}
+_FIELD_MESSAGES = {"account": "Not a GitHub user name"}
 
 _STATUS_TTL = 30.0
 _STATUS_TIMEOUT = 10.0
@@ -49,10 +49,10 @@ def _defaults(config: MiraConfig) -> dict[str, Any]:
         "review_model": claude.review_model,
         "verify_model": claude.verify_model,
         "effort": claude.effort,
+        "second_look": claude.second_look,
         "review_max_turns": claude.review_max_turns,
         "timeout_seconds": claude.timeout_seconds,
         "local_only": config.local_only,
-        "compare_bot": "",
         "polling_enabled": config.polling.enabled,
         "polling_interval_seconds": config.polling.interval_seconds,
     }

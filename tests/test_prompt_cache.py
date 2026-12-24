@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Anthropic prompt-cache breakpoints for OpenAI-compatible endpoints."""
 
 from __future__ import annotations

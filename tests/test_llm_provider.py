@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Tests for LLM provider wrapper (OpenRouter via httpx)."""
 
 from __future__ import annotations
@@ -867,11 +867,8 @@ class TestProfileHeaders:
     def test_openrouter_adds_ranking_headers(self):
         provider = LLMProvider(LLMConfig(model="m"))  # default base_url = openrouter
         headers = provider._build_headers()
-        assert (
-            headers["HTTP-Referer"]
-            == "https://github.com/StevenTran0410/mira-forked-for-claude-code"
-        )
-        assert headers["X-Title"] == "Mira forked for Claude Code"
+        assert headers["HTTP-Referer"] == "https://github.com/StevenTran0410/perspecular"
+        assert headers["X-Title"] == "Perspecular"
 
     def test_other_endpoint_has_no_ranking_headers(self):
         provider = LLMProvider(LLMConfig(model="m", base_url="https://api.groq.com/openai/v1"))

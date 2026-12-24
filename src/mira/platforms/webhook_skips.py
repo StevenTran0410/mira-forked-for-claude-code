@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Best-effort diagnostics for verified webhooks, separate from review history."""
 
 from __future__ import annotations

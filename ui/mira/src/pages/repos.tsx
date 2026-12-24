@@ -1,8 +1,9 @@
-// Modified by the Mira forked for Claude Code project; see NOTICE.
+// Modified by the Perspecular project; see NOTICE.
 import { Loader2, Search } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Link, useSearchParams } from "react-router"
 
+import { BranchPicker } from "@/components/dashboard/branch-picker"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -14,6 +15,7 @@ import {
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
+import { shortCommit } from "@/components/wiki/format"
 import { api, type RepoListItem } from "@/lib/api"
 import { useDocumentTitle } from "@/lib/hooks"
 
@@ -25,11 +27,15 @@ export function ReposPage() {
   // Seed the filter from `?owner=` so breadcrumb links can pre-filter the list.
   const [search, setSearch] = useState(searchParams.get("owner") ?? "")
 
+  const load = () => {
+    api
+      .listRepos()
+      .then(setRepos)
+      .finally(() => setLoading(false))
+  }
+
   // Initial load + poll while any repo is indexing
   useEffect(() => {
-    const load = () => {
-      api.listRepos().then(setRepos).finally(() => setLoading(false))
-    }
     load()
     const interval = setInterval(load, 5000)
     return () => clearInterval(interval)
@@ -84,7 +90,10 @@ export function ReposPage() {
               `${filtered.length} repositories`
             )}
           </CardTitle>
-          <CardDescription>Click a repository to view details</CardDescription>
+          <CardDescription>
+            The branch is what the index, new wikis and audits read. Open a
+            repository to leave files out.
+          </CardDescription>
         </CardHeader>
         <CardContent>
           {loading ? (
@@ -112,21 +121,35 @@ export function ReposPage() {
                   .slice(0, 2)
 
                 return (
-                  <Link
+                  <div
                     key={key}
-                    to={`/repos/${r.owner}/${r.repo}`}
-                    className="flex items-center"
+                    className="flex flex-wrap items-center gap-y-2"
                   >
                     <Avatar className="h-9 w-9">
                       <AvatarFallback>{initials}</AvatarFallback>
                     </Avatar>
                     <div className="ml-4 space-y-1">
-                      <p className="text-sm font-medium leading-none">
+                      <Link
+                        to={`/repos/${r.owner}/${r.repo}`}
+                        className="text-sm leading-none font-medium hover:underline"
+                      >
                         {r.repo}
+                      </Link>
+                      <p className="text-sm text-muted-foreground">
+                        {r.owner}
+                        {r.indexed_commit &&
+                          `, code map of ${r.indexed_ref || "a pull request"} at ${shortCommit(r.indexed_commit)}`}
                       </p>
-                      <p className="text-sm text-muted-foreground">{r.owner}</p>
                     </div>
-                    <div className="ml-auto flex items-center gap-2">
+                    <div className="ml-auto flex flex-wrap items-center gap-2">
+                      {r.platform === "github" && (
+                        <BranchPicker
+                          owner={r.owner}
+                          repo={r.repo}
+                          setup={r.chosen_ref}
+                          onSaved={load}
+                        />
+                      )}
                       <StatusBadge status={r.status} error={r.error} />
                       {r.status === "ready" && (
                         <span className="text-sm font-medium">
@@ -134,7 +157,7 @@ export function ReposPage() {
                         </span>
                       )}
                     </div>
-                  </Link>
+                  </div>
                 )
               })}
             </div>

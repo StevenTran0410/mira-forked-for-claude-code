@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Tests for webhook event handlers."""
 
 from __future__ import annotations
@@ -332,7 +332,7 @@ async def test_handle_comment_help_posts_command_list(
 
     mock_provider.post_comment.assert_awaited_once()
     posted = mock_provider.post_comment.call_args[0][1]
-    assert posted.startswith("### Mira fork commands")
+    assert posted.startswith("### Perspecular commands")
     assert "@mira-bot review" in posted
     assert "@mira-bot reject" in posted
     # Help must not invoke the LLM (no diff fetch, no question reply).

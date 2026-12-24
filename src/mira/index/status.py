@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """In-memory indexing status tracker."""
 
 from __future__ import annotations
@@ -45,11 +45,12 @@ class IndexingTracker:
             if self._jobs.get(job.repo) is job:
                 del self._jobs[job.repo]
 
-    def progress(self, repo: str, files_done: int) -> None:
+    def progress(self, repo: str, files_done: int, files_total: int = 0) -> None:
         with self._lock:
             job = self._jobs.get(repo)
             if job:
                 job.files_done = files_done
+                job.files_total = files_total or job.files_total
 
     def complete(
         self, repo: str, files_done: int, *, expected: RepoIndexStatus | None = None

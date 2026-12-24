@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Platform-neutral indexing handlers (incremental push indexing)."""
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """FastAPI webhook server — serves GitHub, GitLab, Forgejo and/or Bitbucket
 plus the dashboard UI.
 
@@ -28,6 +28,7 @@ from mira.branding import DEFAULT_MENTION, PRODUCT_NAME
 from mira.claude_code.checkout import sweep_stale
 from mira.config import load_config
 from mira.exceptions import ProviderError
+from mira.kb.jobs import loop as knowledge_loop
 from mira.platforms.github.auth import GitHubAppAuth
 from mira.platforms.github.poller import cancel_and_wait
 from mira.platforms.github.poller import run_forever as run_github_poller
@@ -182,6 +183,7 @@ def create_app(
         recover_interrupted()
         sweep_stale(load_config().claude.checkout_dir)
         resume_task = asyncio.create_task(resume_loop(bot_name))
+        knowledge_task = asyncio.create_task(knowledge_loop())
         # Runs even while polling is off, so the dashboard can turn it on.
         poll_task = (
             asyncio.create_task(run_github_poller(app_auth, bot_name))
@@ -190,7 +192,8 @@ def create_app(
         )
 
         yield
-        await cancel_and_wait(task for task in (poll_task, resume_task) if task is not None)
+        running = (poll_task, resume_task, knowledge_task)
+        await cancel_and_wait(task for task in running if task is not None)
         if backfill_task is not None and not backfill_task.done():
             backfill_task.cancel()
         if forgejo_auth is not None and not fj_task.done():

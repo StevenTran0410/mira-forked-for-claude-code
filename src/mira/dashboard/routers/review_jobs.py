@@ -13,12 +13,13 @@ from mira.dashboard import api as _api
 from mira.dashboard.api import _require_admin, router
 from mira.dashboard.db import JOB_USAGE_COLUMNS, ReviewJob
 from mira.index.store import IndexStore
+from mira.ledger import Ledger
 from mira.models import severity_name
 
 logger = logging.getLogger(__name__)
 
 _RETRYABLE = ("paused", "incomplete", "failed", "skipped")
-_RETRYABLE_KINDS = ("review", "review_rest", "index")
+_RETRYABLE_KINDS = ("review", "review_rest", "index", "book", "audit")
 # Larger values overflow the database's integers.
 _MAX_INT = 2**31 - 1
 _WINDOWS = {"24h": 1, "7d": 7, "30d": 30}
@@ -117,9 +118,16 @@ def get_review_job(job_id: int = Path(ge=1, le=_MAX_INT)) -> dict[str, Any]:
     report = _api._app_db.get_review_report(job_id)
     if report is not None:
         verdicts = _api._app_db.finding_verdicts()
+        ledger = Ledger(_api._app_db, job.platform, job.owner, job.repo)
         for finding in report.get("findings", []):
             key = (job.platform, job.owner, job.repo, job.pr_number, finding["id"])
             finding.update(verdicts.get(key, {"verdict": None, "note": ""}))
+            row = ledger.match(finding["path"], finding["title"], finding.get("existing_code", ""))
+            row = row or ledger.get(finding["id"])
+            finding["ledger_id"] = row["id"] if row else ""
+            finding["state"] = row["state"] if row else ""
+            if row and row["note"]:
+                finding["note"] = row["note"]
     return {**asdict(job), "findings": _findings(job), "report": report}
 
 
@@ -133,7 +141,7 @@ def retry_review_job(request: Request, job_id: int = Path(ge=1, le=_MAX_INT)) ->
     # A question has no stored text: running it again would start a full review.
     if job.kind not in _RETRYABLE_KINDS:
         raise HTTPException(status_code=409, detail="Ask the question again on the pull request")
-    if job.kind != "index" and not job.pr_url:
+    if job.kind in ("review", "review_rest") and not job.pr_url:
         raise HTTPException(status_code=409, detail="This job has no pull request to review")
     if not _api._app_db.requeue_review_job(job_id, job.state):
         raise HTTPException(status_code=409, detail="The job changed, reload and try again")

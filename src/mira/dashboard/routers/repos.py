@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Dashboard repos routes"""
 
 from __future__ import annotations
@@ -69,7 +69,14 @@ def _parse_base_branch_policy(raw: str) -> RepoBaseBranchPolicy | None:
 @router.get("/api/repos", response_model=list[RepoListItem])
 def list_repos() -> list[RepoListItem]:
     """List all repos from the registry."""
-    return [_queries.repo_list_item(r) for r in _api._app_db.list_repos()]
+    from mira.kb import jobs
+
+    items = [_queries.repo_list_item(r) for r in _api._app_db.list_repos()]
+    for item in items:
+        where = (item.platform, item.owner, item.repo)
+        item.chosen_ref = jobs.repo_setup(*where).ref
+        item.indexed_ref, item.indexed_commit = jobs.indexed(*where)
+    return items
 
 
 @router.post("/api/repos/sync")

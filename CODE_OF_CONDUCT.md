@@ -1,4 +1,4 @@
-<!-- Modified by the Mira forked for Claude Code project; see NOTICE. -->
+<!-- Modified by the Perspecular project; see NOTICE. -->
 # Code of Conduct
 
 ## Our pledge
@@ -27,7 +27,7 @@ This applies to all project spaces: the repository, issues, pull requests, and a
 
 ## Reporting
 
-Report concerns privately to the maintainer through [GitHub's private report form](https://github.com/StevenTran0410/mira-forked-for-claude-code/security/advisories/new). Reports are confidential. We will respond within a reasonable timeframe and take action proportionate to the situation, which may include warnings, temporary bans, or permanent bans.
+Report concerns privately to the maintainer through [GitHub's private report form](https://github.com/StevenTran0410/perspecular/security/advisories/new). Reports are confidential. We will respond within a reasonable timeframe and take action proportionate to the situation, which may include warnings, temporary bans, or permanent bans.
 
 Maintainers who fail to enforce this policy in good faith may face the same consequences.
 

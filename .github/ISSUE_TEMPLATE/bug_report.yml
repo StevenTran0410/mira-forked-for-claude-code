@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 name: Bug report
 description: Something is broken or behaving unexpectedly.
 labels: ["bug"]
@@ -10,7 +10,7 @@ body:
         faster we can fix it.
 
         **Security vulnerabilities should NOT be filed here** — see
-        [SECURITY.md](https://github.com/StevenTran0410/mira-forked-for-claude-code/blob/main/SECURITY.md)
+        [SECURITY.md](https://github.com/StevenTran0410/perspecular/blob/main/SECURITY.md)
         for private disclosure.
 
   - type: textarea

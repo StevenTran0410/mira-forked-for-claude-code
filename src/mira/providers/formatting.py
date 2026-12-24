@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Markdown formatting for review comments — shared across providers.
 
 GitHub and GitLab both render the same Markdown (category badge, severity,

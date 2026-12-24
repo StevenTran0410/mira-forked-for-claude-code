@@ -1,4 +1,4 @@
-// Modified by the Mira forked for Claude Code project; see NOTICE.
+// Modified by the Perspecular project; see NOTICE.
 import { PRODUCT_NAME } from "@/lib/branding"
 import { useState } from "react"
 import { Navigate } from "react-router"
