@@ -174,7 +174,7 @@ def _thread_check(prompt: str) -> str:
 
 
 def _summaries(system: str) -> str:
-    listed = system.split("## Files to Summarize", 1)[1]
+    listed = re.split(r"^## Files(?: to Summarize)?$", system, maxsplit=1, flags=re.MULTILINE)[1]
     paths = re.findall(r"^### (\S+)\n```", listed, re.MULTILINE)
     return json.dumps(
         {"files": [{"path": p, "summary": f"Helpers in {p}.", "symbols": []} for p in paths]}
@@ -199,7 +199,7 @@ def _kind(system: str, schema: dict[str, Any] | None) -> str:
             return kind
     if "whether code review issues have been fixed" in system:
         return "thread_check"
-    if "## Files to Summarize" in system:
+    if "## Files to Summarize" in system or "You index a repository." in system:
         return "summarize"
     if "For each directory below" in system:
         return "directories"

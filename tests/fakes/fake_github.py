@@ -432,6 +432,13 @@ class FakeGitHub:
             sha = repo["history"][-1]["sha"]
             tree = hashlib.sha1(sha.encode()).hexdigest()
             return {"name": m[1], "commit": {"sha": sha, "commit": {"tree": {"sha": tree}}}}
+        if m := re.fullmatch(r"/commits/(.+)", rest):
+            shas = [c["sha"] for c in repo["history"]]
+            if not shas or m[1] not in (repo["default_branch"], *shas):
+                raise _NotFound
+            sha = m[1] if m[1] in shas else shas[-1]
+            tree = hashlib.sha1(sha.encode()).hexdigest()
+            return {"sha": sha, "commit": {"tree": {"sha": tree}}}
         if m := re.fullmatch(r"/compare/(\w+)\.\.\.(\w+)", rest):
             return self._compare(repo, m[1], m[2], accept)
         if rest.startswith("/git/trees/"):
