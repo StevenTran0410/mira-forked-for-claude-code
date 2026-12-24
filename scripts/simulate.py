@@ -366,7 +366,7 @@ def start(sim: Simulation) -> None:
         f"lib/part{n}.py": "".join(
             f"def helper_{n}_{i}(value):\n    return value + {i}\n\n" for i in range(20)
         )
-        for n in range(18)
+        for n in range(30)
     }
     github.add_tree(LIB, library)
     old = sim.open_pr({"app/old.py": BAD_STATS}, title="An old change")
@@ -549,15 +549,27 @@ def usage_limit(sim: Simulation) -> None:
     )
 
 
+def missing_login(sim: Simulation) -> None:
+    sim_claude.control(sim.claude, mode="not_logged_in")
+    status = sim.api("GET", "/api/claude/status")
+    sim.fact(status["logged_in"] is False, "dashboard status: not logged in")
+    number = sim.small_pr("not_logged_in")
+    job = sim.job(number, "paused")
+    sim.fact(job["reason_code"] == "claude_not_logged_in", "not_logged_in: the job waits")
+    sim.fact("not signed in" in job["reason"], f"dashboard: {job['reason']}")
+    sim.wait(lambda: sim.said(number, "Claude Code is not signed in"), "the notice")
+    sim.fact(not sim.github.inline(APP, number), "no findings posted")
+
+    sim_claude.control(sim.claude)
+    sim.api("POST", f"/api/review-jobs/{job['id']}/retry")
+    sim.job(number, "completed")
+    sim.fact(len(sim.github.bot_reviews(APP, number)) == 1, "after the login: reviewed once")
+
+
 def failures(sim: Simulation) -> None:
     sim.step("7 Claude cannot run: visible, and a retry works after the repair")
+    missing_login(sim)
     cases = [
-        (
-            "not_logged_in",
-            "claude_not_logged_in",
-            "Claude Code is not signed in",
-            "not authenticated",
-        ),
         (
             "model_missing",
             "claude_model_unavailable",
@@ -577,9 +589,6 @@ def failures(sim: Simulation) -> None:
             sim.stop(sim.runner, hard=True)
         else:
             sim_claude.control(sim.claude, mode=mode)
-        if mode == "not_logged_in":
-            status = sim.api("GET", "/api/claude/status")
-            sim.fact(status["logged_in"] is False, "dashboard status: not logged in")
         number = sim.small_pr(mode)
         job = sim.job(number, "failed")
         sim.fact(job["reason_code"] == code, f"{mode}: job failed with {job['reason_code']}")
@@ -679,9 +688,10 @@ def indexing(sim: Simulation) -> None:
     summaries = [c for c in sim.calls(before) if c["kind"] == "summarize" and c["usage"]]
     done = [p for c in summaries for p in re.findall(r"^### (\S+)\n```", c["system"], re.M)]
     sim.fact(
-        sorted(done) == sorted(set(done)) and len(set(done)) == 18,
-        "resumed: all 18 files summarised, none twice",
+        sorted(done) == sorted(set(done)) and len(set(done)) == 30,
+        "resumed: all 30 files summarised, none twice",
     )
+    sim.fact(len(summaries) == 3, f"in {len(summaries)} calls, from digests of the code map")
     sim.fact(repo["index_status"] == "ready", 'repository status "ready"')
 
 

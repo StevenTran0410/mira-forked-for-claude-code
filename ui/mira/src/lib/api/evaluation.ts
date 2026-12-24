@@ -1,3 +1,4 @@
+import type { FindingState } from "./findings"
 import { fetchJson, putJson } from "./http"
 
 export type Verdict = "valid" | "wrong" | "trivial"
@@ -15,6 +16,11 @@ export interface ReportFinding {
   verification_reason: string
   verdict: Verdict | null
   note: string
+  existing_code?: string
+  // "" when the ledger has no row for it.
+  ledger_id: string
+  state: FindingState | ""
+  pass?: string
 }
 
 export interface ReviewReport {
@@ -30,6 +36,17 @@ export interface ReviewReport {
   turns?: number
   models?: string[]
   published?: boolean
+  fixed?: { id: string; title: string; path: string; reason: string }[]
+  outdated_statements?: {
+    page: string
+    slug: string
+    text: string
+    path: string
+  }[]
+  // The wiki or audit this job produced.
+  knowledge_id?: number
+  // Pages or units done so far; total is 0 while the code is read and planned.
+  progress?: { done: number; total: number }
 }
 
 export interface EvaluationRow {
@@ -52,13 +69,6 @@ export interface Evaluation {
   repos: EvaluationRow[]
 }
 
-export interface Comparison {
-  bot: string
-  inline: { path: string; line: number | null; body: string }[]
-  general: { body: string }[]
-  error: string
-}
-
 export const evaluationApi = {
   setVerdict: (
     jobId: number,
@@ -72,7 +82,4 @@ export const evaluationApi = {
     ),
 
   getEvaluation: () => fetchJson<Evaluation>("/api/evaluation"),
-
-  getComparison: (jobId: number) =>
-    fetchJson<Comparison>(`/api/review-jobs/${jobId}/comparison`),
 }

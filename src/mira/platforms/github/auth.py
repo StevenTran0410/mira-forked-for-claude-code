@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """GitHub App JWT authentication and installation token management."""
 
 from __future__ import annotations

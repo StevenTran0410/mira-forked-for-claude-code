@@ -5,10 +5,10 @@ import { toast } from "sonner"
 
 import { StateBadge, Time } from "@/components/dashboard/job-state"
 import {
-  ComparisonCard,
   ReportFindings,
 } from "@/components/dashboard/report-findings"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import {
   Card,
   CardContent,
@@ -18,10 +18,13 @@ import {
 } from "@/components/ui/card"
 import { ConfirmButton } from "@/components/ui/confirm-button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { RichText } from "@/components/wiki/claims"
 import { api } from "@/lib/api"
 import type { ReviewJobDetail } from "@/lib/api/claude"
+import type { ReviewReport } from "@/lib/api/evaluation"
+import { findingsLink } from "@/lib/api/findings"
 import { useAuth } from "@/lib/auth-context"
-import { useDocumentTitle } from "@/lib/hooks"
+import { useAsync, useDocumentTitle } from "@/lib/hooks"
 import {
   ENGINE_LABELS,
   explain,
@@ -108,11 +111,14 @@ function ReviewDetail({ id }: { id: string }) {
     job.kind === "index"
       ? `Index of ${repo}`
       : job.pr_title || `Pull request #${job.pr_number}`
+  const isReview = job.kind === "review" || job.kind === "review_rest"
+  const result = job.report?.knowledge_id
   const reason = job.reason_code ? explain(job.reason_code, job.reason) : null
   const canRetry =
     user?.is_admin &&
     RETRYABLE.includes(job.state) &&
-    (job.kind === "index" || (job.kind !== "ask" && !!job.pr_url))
+    job.kind !== "ask" &&
+    (!isReview || !!job.pr_url)
 
   const retry = async () => {
     try {
@@ -208,11 +214,28 @@ function ReviewDetail({ id }: { id: string }) {
                   {job.state === "completed"
                     ? "The job finished without problems."
                     : job.state === "running"
-                      ? "The job is running."
+                      ? !job.report?.progress
+                        ? "The job is running."
+                        : job.report.progress.total
+                          ? `${job.report.progress.done} of ${job.report.progress.total} ${job.kind === "book" ? "pages" : "units"} done.`
+                          : "Downloading and indexing the code, then planning."
                       : job.state === "queued"
                         ? "The job is waiting to start."
                         : "No reason recorded."}
                 </p>
+              )}
+              {job.state !== "completed" && !!job.report?.progress?.total && (
+                <div
+                  aria-hidden
+                  className="h-2 overflow-hidden rounded-full bg-muted"
+                >
+                  <div
+                    className="h-full bg-emerald-600"
+                    style={{
+                      width: `${(job.report.progress.done / job.report.progress.total) * 100}%`,
+                    }}
+                  />
+                </div>
               )}
               {job.state === "paused" && job.resume_at > 0 && (
                 <p>
@@ -233,17 +256,30 @@ function ReviewDetail({ id }: { id: string }) {
             </CardContent>
           </Card>
 
-          {job.kind !== "index" &&
+          {!!result && (
+            <Button asChild>
+              <Link
+                to={
+                  job.kind === "book" ? `/wiki/${result}` : `/audits/${result}`
+                }
+              >
+                {job.kind === "book" ? "Open the wiki" : "Open the audit"}
+              </Link>
+            </Button>
+          )}
+          {(isReview || job.kind === "ask") &&
             (job.report?.findings ? (
               <ReportFindings
                 jobId={job.id}
+                repo={job}
                 report={job.report}
                 canJudge={!!user?.is_admin}
               />
             ) : (
               <Findings job={job} />
             ))}
-          {job.kind !== "index" && <ComparisonCard jobId={job.id} />}
+          {job.report && <Repaired job={job} report={job.report} />}
+          {job.report && <Outdated job={job} report={job.report} />}
         </div>
 
         <div className="min-w-0 space-y-4">
@@ -315,6 +351,93 @@ function ReviewDetail({ id }: { id: string }) {
         </div>
       </div>
     </div>
+  )
+}
+
+function Repaired({
+  job,
+  report,
+}: {
+  job: ReviewJobDetail
+  report: ReviewReport
+}) {
+  if (!report.fixed?.length) return null
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Repaired since the last review</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <ul className="space-y-3 text-sm">
+          {report.fixed.map((f) => (
+            <li key={f.id} className="wrap-anywhere">
+              <p className="font-medium">
+                <RichText text={f.title} />
+              </p>
+              <Link
+                to={`${findingsLink(job.owner, job.repo, { file: f.path })}&state=all`}
+                className="font-mono text-xs underline underline-offset-2"
+              >
+                {f.path}
+              </Link>
+              <p className="text-muted-foreground">{f.reason}</p>
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
+  )
+}
+
+function Outdated({
+  job,
+  report,
+}: {
+  job: ReviewJobDetail
+  report: ReviewReport
+}) {
+  const statements = report.outdated_statements ?? []
+  const { data: books } = useAsync(
+    () => (statements.length ? api.listBooks() : Promise.resolve([])),
+    [job.id, statements.length]
+  )
+  if (!statements.length) return null
+  const book = books?.find(
+    (b) =>
+      b.platform === job.platform &&
+      b.owner === job.owner &&
+      b.repo === job.repo
+  )
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Wiki statements this change makes outdated</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <ul className="space-y-3 text-sm">
+          {statements.map((s, i) => (
+            <li key={i} className="wrap-anywhere">
+              <p>
+                <RichText text={s.text} />
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {book ? (
+                  <Link
+                    to={`/wiki/${book.id}/${encodeURIComponent(s.slug)}`}
+                    className="underline underline-offset-2"
+                  >
+                    {s.page}
+                  </Link>
+                ) : (
+                  s.page
+                )}
+                , from <code className="font-mono">{s.path}</code>
+              </p>
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
   )
 }
 

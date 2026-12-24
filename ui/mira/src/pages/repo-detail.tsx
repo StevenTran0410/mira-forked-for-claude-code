@@ -1,4 +1,4 @@
-// Modified by the Mira forked for Claude Code project; see NOTICE.
+// Modified by the Perspecular project; see NOTICE.
 import { SHORT_NAME } from "@/lib/branding"
 import {
   ArrowLeft,
@@ -28,10 +28,15 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { ReviewEngineCard } from "@/components/dashboard/review-engine-card"
 import { DependenciesTable } from "@/components/dashboard/dependencies-table"
+import { BranchPicker } from "@/components/dashboard/branch-picker"
+import { CodeMapTab } from "@/components/dashboard/code-map"
+import { KnowledgeCard } from "@/components/dashboard/knowledge-card"
+import { RepoSetupTab } from "@/components/dashboard/repo-setup"
 import { api, type BaseBranchPolicy, type ReviewContextModel } from "@/lib/api"
 import { useAuth } from "@/lib/auth-context"
 import { useAsync, useDocumentTitle } from "@/lib/hooks"
-import { splitRepoKey } from "@/lib/repo-key"
+import type { RepoSetup } from "@/lib/api/knowledge"
+import { normalizeRepoOwner, splitRepoKey } from "@/lib/repo-key"
 
 function formatRelativeTime(iso: string | null): string {
   if (!iso) return "Never indexed"
@@ -134,6 +139,19 @@ function RepoDetailPageContent({
     setContextEntries((prev) => prev.filter((e) => e.id !== id))
   }
 
+  const [setup, setSetup] = useState<RepoSetup | null>(null)
+  useEffect(() => {
+    if (!owner || !repo) return
+    let gone = false
+    api
+      .getSetup(normalizeRepoOwner(owner), repo)
+      .then((value) => !gone && setSetup(value))
+      .catch(() => !gone && setSetup(null))
+    return () => {
+      gone = true
+    }
+  }, [owner, repo])
+
   const [indexing, setIndexing] = useState(false)
   const [indexStatus, setIndexStatus] = useState("")
   const [cancelling, setCancelling] = useState(false)
@@ -233,7 +251,7 @@ function RepoDetailPageContent({
           setIndexing(true)
           setIndexStatus(
             job.files_done > 0
-              ? `Indexing... ${job.files_done} files processed`
+              ? `Indexing... ${job.files_done}${job.files_total ? ` of ${job.files_total}` : ""} files`
               : "Indexing..."
           )
         } else if (job && job.status === "completed") {
@@ -316,9 +334,17 @@ function RepoDetailPageContent({
           <h1 className="text-2xl font-semibold tracking-tight wrap-anywhere">
             {data.owner}/{data.repo}
           </h1>
-          <p className="mt-1 text-xs text-muted-foreground">
+          <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+            {setup && (
+              <BranchPicker
+                owner={data.owner}
+                repo={data.repo}
+                setup={setup}
+                onSaved={setSetup}
+              />
+            )}
             {formatRelativeTime(data.last_indexed)}
-          </p>
+          </div>
         </div>
         <div className="flex flex-wrap gap-2" hidden={!user?.is_admin}>
           {indexing ? (
@@ -422,15 +448,47 @@ function RepoDetailPageContent({
         </Card>
       </div>
 
+      <KnowledgeCard owner={data.owner} repo={data.repo} />
+
       {/* Tabs */}
-      <Tabs defaultValue="files">
+      <Tabs defaultValue="code">
         <TabsList className="max-w-full justify-start overflow-x-auto overflow-y-hidden">
-          <TabsTrigger value="files">Files</TabsTrigger>
+          <TabsTrigger value="code">Code map</TabsTrigger>
+          <TabsTrigger value="setup">Setup</TabsTrigger>
+          <TabsTrigger value="files">File summaries</TabsTrigger>
           <TabsTrigger value="context">Review Context</TabsTrigger>
           <TabsTrigger value="policy">Review Policy</TabsTrigger>
           <TabsTrigger value="dependencies">Dependencies</TabsTrigger>
           <TabsTrigger value="blast">Blast Radius</TabsTrigger>
         </TabsList>
+
+        <TabsContent value="code">
+          <CodeMapTab
+            // The index buttons above update the map too.
+            key={data.last_indexed}
+            owner={data.owner}
+            repo={data.repo}
+          />
+        </TabsContent>
+
+        <TabsContent value="setup">
+          {setup ? (
+            <RepoSetupTab
+              // The branch can also be changed above.
+              key={`${setup.branch}\n${setup.pinned}`}
+              owner={data.owner}
+              repo={data.repo}
+              setup={setup}
+              indexing={indexing}
+              onSaved={setSetup}
+              onIndex={() => triggerIndex(true)}
+            />
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Only repositories on GitHub have a setup.
+            </p>
+          )}
+        </TabsContent>
 
         {/* Files */}
         <TabsContent value="files">
@@ -443,7 +501,8 @@ function RepoDetailPageContent({
                 </Badge>
               </div>
               <CardDescription>
-                Indexed files with generated summaries and symbols
+                What each source file is for, written by a model from the code
+                map. Tests and generated files are listed without a summary
               </CardDescription>
             </CardHeader>
             <CardContent>

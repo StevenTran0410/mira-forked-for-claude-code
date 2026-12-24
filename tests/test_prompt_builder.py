@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Tests for prompt building."""
 
 from __future__ import annotations

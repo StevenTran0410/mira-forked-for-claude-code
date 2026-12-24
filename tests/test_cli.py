@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Tests for CLI formatting and command invocation."""
 
 from __future__ import annotations
@@ -80,7 +80,7 @@ class TestFormatText:
         wt = WalkthroughResult(summary="PR adds helpers.")
         result = _make_result(walkthrough=wt)
         text = _format_text(result)
-        assert "## Mira fork PR Walkthrough" in text
+        assert "## Perspecular PR Walkthrough" in text
         assert "---" in text
         assert "PR adds helpers." in text
 

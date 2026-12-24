@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """LLM-based file summarization pipeline for building the codebase index."""
 
 from __future__ import annotations
@@ -19,7 +19,9 @@ from jinja2 import Environment, FileSystemLoader
 from mira.config import MiraConfig, load_config
 from mira.core.file_types import is_indexable_path, language_from_path
 from mira.exceptions import UsageLimitError
+from mira.index.hybrid import HybridIndex, open_index
 from mira.index.manifests import is_manifest, parse_manifest
+from mira.index.status import tracker
 from mira.index.store import (
     DirectorySummary,
     ExternalRef,
@@ -343,6 +345,7 @@ async def _summarize_batch(
     files: list[tuple[str, str]],  # (path, content)
     llm: Any,
     semaphore: asyncio.Semaphore,
+    hybrid: HybridIndex | None = None,
 ) -> list[tuple[str, str, dict[str, Any]]]:
     """Summarize a batch of files using the LLM. Returns (path, content, data) triples."""
     env = Environment(
@@ -350,9 +353,12 @@ async def _summarize_batch(
         trim_blocks=True,
         lstrip_blocks=True,
     )
-    template = env.get_template("summarize.jinja2")
+    template = env.get_template("describe.jinja2" if hybrid else "summarize.jinja2")
 
-    file_entries = [{"path": path, "content": content} for path, content in files]
+    file_entries = [
+        {"path": path, "content": hybrid.digest(path, content) if hybrid else content}
+        for path, content in files
+    ]
     prompt_text = template.render(files=file_entries)
 
     messages = [
@@ -465,8 +471,17 @@ async def index_repo(
     if fetcher is None:
         fetcher = make_fetcher("github", token or "")
 
+    from mira.kb.jobs import repo_setup
+
+    setup = repo_setup(platform, owner, repo)
+    hybrid = None
     try:
         run = run if run is not None else store.claim_index_run()
+        # A caller's own branch is not what the code map holds.
+        if branch is None:
+            hybrid = await open_index(platform, owner, repo, setup)
+            if hybrid is not None:
+                branch = hybrid.commit
         with _complete_index_run(store, run):
             count = await _index_repo(
                 owner,
@@ -482,10 +497,14 @@ async def index_repo(
                 cancel_check=cancel_check,
                 platform=platform,
                 tree_paths=tree_paths,
+                hybrid=hybrid,
+                ignores=setup.ignores,
             )
         _queue_vulnerability_scan(owner, repo)
         return count
     finally:
+        if hybrid is not None:
+            hybrid.close()
         if owns_store:
             store.close()
 
@@ -505,6 +524,8 @@ async def _index_repo(
     cancel_check: Callable[[], bool] | None = None,
     platform: str = "github",
     tree_paths: list[str] | None = None,
+    hybrid: HybridIndex | None = None,
+    ignores: Callable[[str], bool] = lambda _path: False,
 ) -> int:
     # Auto-detect default branch if not specified
     if branch is None:
@@ -513,7 +534,9 @@ async def _index_repo(
     # Fetch repo tree
     if tree_paths is None:
         tree_paths = await fetcher.repo_tree(owner, repo, branch)
-    indexable = [p for p in tree_paths if _should_index(p, config.filter.exclude_patterns)]
+    indexable = [
+        p for p in tree_paths if _should_index(p, config.filter.exclude_patterns) and not ignores(p)
+    ]
     logger.info(
         "Found %d indexable files in %s/%s (out of %d total)",
         len(indexable),
@@ -569,7 +592,7 @@ async def _index_repo(
         # Tiny files don't justify an LLM call. Routed into a separate
         # bucket and stored with a deterministic placeholder summary; they
         # still appear in the file index so blast radius / search work.
-        if len(content) < _TRIVIAL_FILE_BYTES:
+        if len(content) < _TRIVIAL_FILE_BYTES or (hybrid and hybrid.structure_only(path)):
             trivial_pairs.append((path, content))
         else:
             file_pairs.append((path, content))
@@ -586,7 +609,7 @@ async def _index_repo(
         # Clean up deleted files
         existing_paths = store.all_paths()
         tree_set = set(tree_paths)
-        deleted = existing_paths - tree_set
+        deleted = {p for p in existing_paths if p not in tree_set or ignores(p)}
         if reset:
             # A failed rebuild should not erase the previous summary for an
             # eligible file. Replace it only when fresh input succeeds.
@@ -597,6 +620,10 @@ async def _index_repo(
 
         # Persist trivial files immediately — no LLM, no batch quota.
         for path, content in trivial_pairs:
+            if hybrid:
+                entry = hybrid.file(path, content, _language_from_path(path))
+                store.upsert_summary(entry)
+                continue
             store.upsert_summary(
                 FileSummary(
                     path=path,
@@ -620,12 +647,14 @@ async def _index_repo(
     # actual parallelism. Cancellation still works between batch
     # completions.
     llm_sem = asyncio.Semaphore(config.index.llm_concurrency)
-    batches = _build_batches(file_pairs)
+    batches = hybrid.batches(file_pairs) if hybrid else _build_batches(file_pairs)
+    logger.info("Asking the model %d times for %d files", len(batches), len(file_pairs))
     summary_tasks = [
-        asyncio.create_task(_summarize_batch(batch, llm, llm_sem)) for batch in batches
+        asyncio.create_task(_summarize_batch(batch, llm, llm_sem, hybrid)) for batch in batches
     ]
 
     indexed_count = len(trivial_pairs)
+    tracker.progress(f"{owner}/{repo}", indexed_count, len(indexable))
     summarized: set[str] = set()
     try:
         for fut in asyncio.as_completed(summary_tasks):
@@ -653,7 +682,11 @@ async def _index_repo(
             summaries = []
             for path, content, data in results:
                 try:
-                    summaries.append(_build_file_summary(path, content, data))
+                    entry = _build_file_summary(path, content, data)
+                    if hybrid:
+                        known = hybrid.file(path, content, _language_from_path(path))
+                        entry = hybrid.merge(known, entry)
+                    summaries.append(entry)
                 except Exception as exc:
                     logger.warning("Skipping file %s in %s/%s: %s", path, owner, repo, exc)
             if summaries:
@@ -661,6 +694,7 @@ async def _index_repo(
                     for summary in summaries:
                         store.upsert_summary(summary)
                 indexed_count += len(summaries)
+                tracker.progress(f"{owner}/{repo}", indexed_count, len(indexable))
                 summarized.update(summary.path for summary in summaries)
     finally:
         for task in summary_tasks:
@@ -1068,13 +1102,26 @@ async def index_diff(
     if fetcher is None:
         fetcher = make_fetcher("github", token or "")
 
+    from mira.kb.jobs import repo_setup
+
+    ignores = repo_setup(platform, owner, repo).ignores
+    changed_paths = [p for p in changed_paths or [] if not ignores(p)]
     try:
         run = run if run is not None else store.claim_index_run()
         with nullcontext() if changes_only else _complete_index_run(store, run):
             if run.needs_reconciliation and not changes_only:
                 logger.info("Reconciling unfinished index for %s/%s", owner, repo)
                 count = await _index_repo(
-                    owner, repo, config, store, llm, fetcher, branch, run, platform=platform
+                    owner,
+                    repo,
+                    config,
+                    store,
+                    llm,
+                    fetcher,
+                    branch,
+                    run,
+                    platform=platform,
+                    ignores=ignores,
                 )
                 poll = True
             else:

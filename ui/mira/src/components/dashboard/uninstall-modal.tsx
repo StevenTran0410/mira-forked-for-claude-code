@@ -1,4 +1,4 @@
-// Modified by the Mira forked for Claude Code project; see NOTICE.
+// Modified by the Perspecular project; see NOTICE.
 import { SHORT_NAME } from "@/lib/branding"
 import { AlertTriangle, Loader2 } from "lucide-react"
 import { useState } from "react"

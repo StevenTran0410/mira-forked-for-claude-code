@@ -25,6 +25,7 @@ from mira.exceptions import (
     ReviewDeliveryError,
     UsageLimitError,
 )
+from mira.ledger import Ledger, fill_from_reports
 from mira.models import WALKTHROUGH_MARKER, PRInfo, ReviewResult, Severity, build_review_stats
 from mira.platforms.webhook_skips import SkipCallback, SkipReason, noop_skip
 from mira.review_outcome import DeliveryStatus
@@ -34,6 +35,9 @@ logger = logging.getLogger(__name__)
 MAX_ATTEMPTS = 3
 RESUME_INTERVAL = 30.0
 BUSY_DELAY = 60.0
+LOGIN_RETRY = 900.0
+LOGIN_PATIENCE = 7 * 86400.0
+MAX_REST_PASSES = 5
 _CLOSED_STATES = frozenset({"closed", "merged", "declined", "superseded", "locked"})
 _USAGE_FIELDS = {
     "input_tokens": "prompt_tokens",
@@ -316,6 +320,13 @@ def _save_report(job_id: int | None, engine: Any, result: ReviewResult | None) -
             report["models"] = [llm.model]
         report["published"] = not getattr(engine, "dry_run", False)
         _db().set_review_report(job_id, report)
+        job = _db().get_review_job(job_id)
+        if result is not None and job is not None:
+            sha = getattr(getattr(engine, "_pr_info", None), "head_sha", "") or job.head_sha
+            ledger = Ledger(_db(), job.platform, job.owner, job.repo)
+            ledger.record(report["findings"], source="pr", sha=sha, pr=job.pr_number)
+            for fixed in report["fixed"]:
+                ledger.mark_fixed(fixed["id"], sha, redact(fixed["reason"]), job.pr_number)
     except Exception:
         logger.warning("Could not store the findings of review job %s", job_id, exc_info=True)
 
@@ -341,6 +352,10 @@ def _classify(result: ReviewResult) -> tuple[str, str, str]:
         return "incomplete", "chunks_failed", f"{failed} of {result.total_chunks} chunks failed."
     if result.security_failures:
         return "incomplete", "security_failed", "The security pass failed."
+    if result.skipped_paths:
+        total = len(result.total_paths) or len(result.skipped_paths)
+        reason = f"{len(result.skipped_paths)} of {total} files were not reviewed."
+        return "incomplete", "files_skipped", reason
     return "completed", "", ""
 
 
@@ -407,6 +422,55 @@ def _start_row(
     except Exception:
         logger.warning("Could not record review job for %s", pr_url, exc_info=True)
     return job_id
+
+
+def _waits_for_login(job_id: int | None, exc: BaseException) -> bool:
+    """A login costs nothing to wait for, but not forever."""
+    if job_id is None or not isinstance(exc, LLMError) or exc.code != "claude_not_logged_in":
+        return False
+    job = _db().get_review_job(job_id)
+    return job is not None and time.time() - job.created_at < LOGIN_PATIENCE
+
+
+def _queue_rest(job_id: int | None, engine: Any, result: ReviewResult) -> None:
+    """Review what the size limits left over in further passes, until nothing is left."""
+    # The built-in engine bills an API key per call, so there a person asks for the rest.
+    if job_id is None or getattr(engine, "engine_name", "") != "claude_code":
+        return
+    # A file that is too large by itself stays too large in every pass.
+    left = [
+        path
+        for path in result.skipped_paths
+        if "limit reached" in result.skipped_reasons.get(path, "")
+    ]
+    if not left or not result.reviewed_paths:
+        return
+    try:
+        db = _db()
+        job = db.get_review_job(job_id)
+        same_pr, _ = db.list_review_jobs(
+            owner=job.owner, repo=job.repo, pr_number=job.pr_number, limit=200
+        )
+        passes = [j for j in same_pr if j.kind == "review_rest" and j.head_sha == job.head_sha]
+        if len(passes) >= MAX_REST_PASSES:
+            logger.warning("%s: %d files stay unreviewed", job.pr_url, len(left))
+            return
+        db.create_review_job(
+            platform=job.platform,
+            owner=job.owner,
+            repo=job.repo,
+            pr_number=job.pr_number,
+            pr_url=job.pr_url,
+            pr_title=job.pr_title,
+            head_sha=job.head_sha,
+            kind="review_rest",
+            explicit=job.explicit,
+            state="queued",
+            reason_code="files_left",
+            reason=f"{len(left)} files are left from the previous pass.",
+        )
+    except Exception:
+        logger.warning("Could not queue the remaining files", exc_info=True)
 
 
 async def run_job(
@@ -511,6 +575,8 @@ async def run_job(
     engine: Any = None
     try:
         engine = make_engine()
+        job = _db().get_review_job(job_id) if job_id is not None else None
+        engine.full_review = kind == "review" and bool(explicit or (job and job.explicit))
         result = await engine.review_pr(pr_url)
     except asyncio.CancelledError:
         # The row stays "running" so the next start picks it up.
@@ -539,6 +605,23 @@ async def run_job(
             )
             if not reported:
                 await _note_on_pr(provider, pr_info, f"*⏸️ {notice}*")
+            return None
+
+        if _waits_for_login(job_id, exc):
+            logger.warning("Review of %s waits for a Claude login", pr_url)
+            reason = "Claude Code is not signed in. The review starts by itself after the login."
+            details = _run_details(job_id, engine, None)
+            details["attempts"] = 0
+            _finish(
+                job_id,
+                "paused",
+                "claude_not_logged_in",
+                reason,
+                resume_at=time.time() + LOGIN_RETRY,
+                **details,
+            )
+            if not reported:
+                await _note_on_pr(provider, pr_info, f"*⏸️ {reason}*")
             return None
 
         logger.error("Review of %s failed", pr_url, exc_info=exc)
@@ -574,6 +657,8 @@ async def run_job(
         _finish(job_id, state, code, reason, **_run_details(job_id, engine, result))
     except Exception:
         logger.warning("Could not finish review job %s", job_id, exc_info=True)
+    if kind in ("review", "review_rest"):
+        _queue_rest(job_id, engine, result)
     return result
 
 
@@ -804,6 +889,7 @@ def recover_interrupted() -> None:
     try:
         started = time.time()
         db = _db()
+        fill_from_reports(db)
         db.requeue_interrupted(MAX_ATTEMPTS)
         failed, _ = db.list_review_jobs(state="failed", limit=200)
         _gave_up[:] = [

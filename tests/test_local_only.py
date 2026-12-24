@@ -20,12 +20,13 @@ from fastapi.testclient import TestClient
 
 from mira import config as config_module
 from mira.claude_code import pause
-from mira.claude_code.settings import ClaudeSettings, save_settings
+from mira.claude_code.settings import SETTINGS_KEY, ClaudeSettings, load_settings, save_settings
 from mira.dashboard import api
 from mira.dashboard.db import AppDatabase
 from mira.deployment import PublishingDisabled, check_request, local_only, repo_allowed
 from mira.exceptions import UsageLimitError
 from mira.index.store import IndexStore
+from mira.ledger import Ledger
 from mira.models import PRInfo
 from mira.platforms import profiles, review_jobs
 from mira.platforms.github import auth as auth_module
@@ -34,6 +35,7 @@ from mira.platforms.github import webhook
 from mira.platforms.github.auth import GitHubAppAuth
 from mira.platforms.github.poller import Poller
 from mira.platforms.index_handlers import queue_index_retry
+from mira.pr_status import state_of
 from mira.providers import create_provider
 from mira.providers import github as provider_module
 from tests.fakes import sim_claude
@@ -323,7 +325,7 @@ def test_an_unreadable_setting_publishes_nothing(monkeypatch):
     assert local_only() is True
 
 
-async def test_verdicts_totals_and_another_bots_comments(world, monkeypatch):
+async def test_verdicts_and_totals(world, monkeypatch):
     monkeypatch.setenv("MIRA_LOCAL_ONLY", "1")
     await world.round()
     number = world.open_pr("first")
@@ -331,11 +333,6 @@ async def test_verdicts_totals_and_another_bots_comments(world, monkeypatch):
     world.github.commit_change(APP, number, {"app/first.py": BAD + "\nA = 1\n"})
     await world.round()
     job = world.jobs(number)[0]
-    world.github.review_comment(
-        APP, number, "Guard the empty list.", "greptile-apps[bot]", path="app/first.py", line=2
-    )
-    world.github.comment(APP, number, "Summary.", user="greptile-apps[bot]", kind="Bot")
-    world.github.review_comment(APP, number, "A person's note.", "alice", path="app/first.py")
 
     app = FastAPI()
     app.include_router(api.router)
@@ -365,14 +362,6 @@ async def test_verdicts_totals_and_another_bots_comments(world, monkeypatch):
         assert totals["total"]["share_valid"] == 1.0
         assert totals["total"]["tokens"] > 0 and totals["total"]["median_seconds"] > 0
         assert [r["name"] for r in totals["repos"]] == [APP] and len(totals["weeks"]) == 1
-
-        compare = f"/api/review-jobs/{job.id}/comparison"
-        assert (await client.get(compare)).json()["bot"] == ""
-        save_settings(ClaudeSettings(compare_bot="greptile-apps[bot]"))
-        other = (await client.get(compare)).json()
-        assert other["error"] == ""
-        assert [(c["path"], c["line"]) for c in other["inline"]] == [("app/first.py", 2)]
-        assert [c["body"] for c in other["general"]] == ["Summary."]
 
         await client.put(path, json={"verdict": None})
         assert (await client.get("/api/evaluation")).json()["total"]["judged"] == 0
@@ -425,20 +414,97 @@ async def test_a_queued_index_retry_and_merge_index_nothing(world, monkeypatch):
     assert world.calls() == []
 
 
-@pytest.mark.parametrize("author", ["other-bot[bot]", "Other-Bot"])
-async def test_the_compared_bot_matches_both_login_forms(monkeypatch, author):
-    note = MagicMock(path="a.py", line=1, body="x", in_reply_to_id=None)
-    note.user.login = author
-    pr = MagicMock()
-    pr.get_review_comments.return_value = [note]
-    pr.get_issue_comments.return_value = []
-    pr.get_reviews.return_value = []
-    provider = create_provider("github", "token")
-    client = MagicMock()
-    client.get_repo.return_value.get_pull.return_value = pr
-    monkeypatch.setattr(provider, "_make_client", lambda token: client)
-    monkeypatch.setattr(provider, "_resolve_token", AsyncMock(return_value="token"))
+def test_a_setting_that_no_longer_exists_does_not_cost_the_others(world):
+    world.db.set_setting(
+        SETTINGS_KEY, json.dumps({"compare_bot": "other-bot[bot]", "local_only": True})
+    )
+    assert load_settings() == ClaudeSettings(local_only=True)
 
-    found = await provider.get_comments_by("acme", "app", 1, "other-bot[bot]")
 
-    assert [c["path"] for c in found["inline"]] == ["a.py"]
+async def test_a_large_pull_request_is_covered_in_further_passes(world, monkeypatch):
+    monkeypatch.setenv("MIRA_LOCAL_ONLY", "1")
+    monkeypatch.setitem(config_module._global_defaults, "filter", {"max_files": 2})
+    await world.round()
+    files = {f"app/part{i}.py": BAD for i in range(5)}
+    number = world.github.open_change(APP, OWNER, files, title="Add parts")
+    await world.round()
+
+    first = next(j for j in world.jobs(number) if j.kind == "review")
+    assert (first.state, first.reason_code) == ("incomplete", "files_skipped")
+    assert state_of(world.db, "github", *APP.split("/"), number)["fully_reviewed"] is False
+
+    while await review_jobs.resume_once(BOT):
+        pass
+
+    kinds = [(j.kind, j.state) for j in world.jobs(number)]
+    assert kinds == [
+        ("review_rest", "completed"),
+        ("review_rest", "incomplete"),
+        ("review", "incomplete"),
+    ]
+    state = state_of(world.db, "github", *APP.split("/"), number)
+    assert state["fully_reviewed"] and state["files_not_reviewed"] == []
+    assert {f["path"] for f in state["open_findings"]} == set(files)
+    assert world.github.writes == []
+
+
+async def test_a_file_too_large_by_itself_does_not_loop(world, monkeypatch):
+    monkeypatch.setenv("MIRA_LOCAL_ONLY", "1")
+    await world.round()
+    number = world.github.open_change(
+        APP, OWNER, {"app/ok.py": BAD, "app/huge.py": "x = 1\n" * 40_000}, title="Add huge"
+    )
+    await world.round()
+    assert await review_jobs.resume_once(BOT) == 0
+    state = state_of(world.db, "github", *APP.split("/"), number)
+    assert state["files_not_reviewed"] == ["app/huge.py"] and not state["fully_reviewed"]
+
+
+async def test_a_review_waits_for_the_login(world, monkeypatch):
+    monkeypatch.setenv("MIRA_LOCAL_ONLY", "1")
+    await world.round()
+    sim_claude.control(world.claude, mode="not_logged_in")
+    number = world.open_pr("early")
+    await world.round()
+    job = world.jobs(number)[0]
+    assert (job.state, job.reason_code) == ("paused", "claude_not_logged_in")
+    assert job.resume_at > job.created_at and await review_jobs.resume_once(BOT) == 0
+
+    sim_claude.control(world.claude)
+    world.db.update_review_job(job.id, resume_at=1.0)
+    assert await review_jobs.resume_once(BOT) == 1
+    assert world.db.get_review_job(job.id).state == "completed"
+
+    sim_claude.control(world.claude, mode="not_logged_in")
+    late = world.open_pr("late")
+    monkeypatch.setattr(review_jobs, "LOGIN_PATIENCE", 0.0)
+    await world.round()
+    assert world.jobs(late)[0].state == "failed"
+
+
+async def test_a_push_reviews_only_what_is_new_and_closes_what_it_fixed(world, monkeypatch):
+    """Nothing is posted, so everything a later round knows comes from the ledger."""
+    monkeypatch.setenv("MIRA_LOCAL_ONLY", "1")
+    await world.round()
+    number = world.github.open_change(
+        APP, OWNER, {"app/a.py": BAD, "app/b.py": "x = 1\n"}, title="Add a"
+    )
+    await world.round()
+    [finding] = state_of(world.db, "github", *APP.split("/"), number)["open_findings"]
+
+    before = len(world.calls())
+    world.github.commit_change(APP, number, {"app/b.py": "x = 2\n"})
+    await world.round()
+    calls = {c["kind"]: c["prompt"] for c in world.calls()[before:]}
+    assert "x = 2" in calls["review"] and "return sum(values)" not in calls["review"]
+    assert "return sum(values)" in calls["recheck"]
+    assert state_of(world.db, "github", *APP.split("/"), number)["exit_code"] == 1
+
+    world.github.commit_change(
+        APP, number, {"app/a.py": "def mean(values):\n    return fmean(values)\n"}
+    )
+    await world.round()
+    ledger = Ledger(world.db, "github", *APP.split("/"))
+    assert ledger.get(finding["id"])["state"] == "fixed"
+    assert state_of(world.db, "github", *APP.split("/"), number)["exit_code"] == 0
+    assert world.github.writes == []

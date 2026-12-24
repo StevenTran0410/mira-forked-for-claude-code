@@ -186,9 +186,95 @@ large repository can cost hundreds of model calls. `MIRA_AUTO_INDEX=0` stops eve
 that nobody asked for (push, retry after a usage limit, restart); indexing from the dashboard
 still works.
 
-To judge the reviews, open one under **Reviews** and mark each finding *Valid*, *Wrong* or
-*Trivial*. **Evaluation** shows the totals per week and per repository. To read another reviewer
-bot's comments beside a review, enter its login under Settings > Claude Code.
+To judge the reviews, open one under **Reviews** and close each finding as *Fixed*, *Accept*,
+*Wrong* or *Trivial*, or mark it *Valid* and leave it open. **Evaluation** shows the totals per week
+and per repository.
+
+## Findings
+
+**Findings** lists the defects of every repository, whichever review or audit found them:
+
+- *open*: nobody dealt with it. Later reviews are told about it and do not repeat it.
+- *fixed*: a person said so, or a recheck of the code saw the repair and its pull request is merged.
+- *accepted*, *dismissed*: a person decided. The same finding on the same code is not raised again.
+- *withdrawn*: its pull request was closed without a merge. It returns when that one is reopened.
+
+## Second reader
+
+For changes of 30 or more lines outside tests, a second reader goes through every changed function
+with other questions: unusual values, second runs, later parts of split work, both sides of a
+contract. Its findings pass the same check. It reads up to eight parts per review, those with
+earlier defects first, and can cost more than the first reading; turn it off with **Settings >
+Claude Code > Second reader** or `claude.second_look: false`.
+
+## Large pull requests
+
+One pass takes up to 200 files. What is left over is queued as another pass by itself, up to five
+passes per commit. A single file above the size limit is never sent; it is listed as not reviewed.
+
+## Wiki and audit
+
+Start them under **Wiki** and **Audits**, with a budget. Jobs run one at a time beside the reviews
+and resume after a usage limit without repeating finished parts. The budget is checked between model
+calls, so a job can pass it slightly. Both read one commit of the branch you name, so a wiki can
+follow an integration branch.
+
+Every ten minutes the server compares that branch with its index, without a model. Pages whose source
+changed are marked stale; generating the wiki again rewrites only those.
+
+**Repositories > a repository > Code map** shows that index: modules and how they use each other, entry
+points and languages. **Index code only** builds or updates it without a model; a large repository
+takes a minute or two.
+
+The **Setup** tab says what the index, new wikis and audits read:
+
+- **Branch**, also in the list of repositories. Without a choice it is the default branch.
+- **Version**: follow the newest commit of the branch, or stay on a tag or commit.
+- **Files to leave out**, one pattern per line as in `.gitignore` (without `!`). `legacy/` is every
+  folder of that name, `/docs/archive/` one folder, `**/*.gen.ts` a kind of file.
+- Whether the model describes test files too.
+
+**Estimate** counts files, tests and model calls from the file list and shows the largest folders, so
+you can leave some out before paying for them. Index again after a change. Reviews always read the pull
+request's own commit, with every file. The code map follows its branch every ten minutes; summaries wait
+for **Update Index**.
+
+**Update Index** and **Full Re-index** build the same map first and then ask a model what each source
+file is for. The model gets a digest (the start of the file, its definitions and what it uses), up to
+twelve files per call, and no tests or generated files. Update asks only about files that changed. The
+answers help to plan the wiki and are shown to audits and coding agents as long as the file is
+unchanged. On platforms other than GitHub there is no map, so the model reads the files themselves.
+
+`review.impact_context` (on by default) uses the same code index to tell the reviewer where changed
+functions are used outside the diff. Set it to `false` in the deployment config to compare.
+
+## Coding agents
+
+Commands run inside the server container. `status` exits with 0 when the newest known commit is
+fully reviewed and nothing is open, 1 when findings are open, and 2 when it is not fully reviewed:
+
+```bash
+docker compose exec server mira pr status 42 --repo owner/name
+docker compose exec server mira pr close 42 <finding> --repo owner/name --as fixed --note "why"
+docker compose exec server mira pr review 42 --repo owner/name
+```
+
+`--as` is `fixed` or `accepted` when the finding is right, `wrong` or `trivial` when it is not worth
+a change. The last two also feed the Evaluation page.
+
+The finding stays closed for the whole repository, not only for that pull request.
+
+The same is available as an MCP server over stdio, together with `open_findings`, the wiki, code
+search and callers. `file_context` answers in one call what an agent should know before it changes
+some files: who uses them, which checked statements hold for them, and which findings are open or
+were turned down. The server opens no port and calls no model by itself; `request_review` queues a
+review:
+
+```bash
+claude mcp add perspecular -- docker compose -f /path/to/compose.yaml exec -T server mira mcp
+```
+
+Whoever can run this command can read all findings and wikis on the server.
 
 ## Address ranges
 

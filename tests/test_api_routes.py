@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Guard the dashboard's full route surface.
 
 The dashboard endpoints have thin behavioural coverage, so this snapshot is the
@@ -31,9 +31,23 @@ EXPECTED_ROUTES = {
     ("/api/review-jobs/summary", "GET"),
     ("/api/review-jobs/{job_id}", "GET"),
     ("/api/review-jobs/{job_id}/retry", "POST"),
-    ("/api/review-jobs/{job_id}/comparison", "GET"),
     ("/api/review-jobs/{job_id}/findings/{finding}/verdict", "PUT"),
     ("/api/evaluation", "GET"),
+    ("/api/findings", "GET"),
+    ("/api/findings/close", "POST"),
+    ("/api/knowledge/books", "GET"),
+    ("/api/knowledge/books", "POST"),
+    ("/api/knowledge/books/{book_id}", "GET"),
+    ("/api/knowledge/books/{book_id}/export", "GET"),
+    ("/api/knowledge/audits", "GET"),
+    ("/api/knowledge/audits", "POST"),
+    ("/api/knowledge/audits/{audit_id}", "GET"),
+    ("/api/knowledge/branches", "GET"),
+    ("/api/knowledge/setup", "GET"),
+    ("/api/knowledge/setup", "PUT"),
+    ("/api/knowledge/setup/estimate", "POST"),
+    ("/api/knowledge/code", "GET"),
+    ("/api/knowledge/code", "POST"),
     ("/api/activity/skipped-webhooks", "GET"),
     ("/api/activity/{owner}/{repo}/{pr_number}", "GET"),
     ("/api/contributors", "GET"),

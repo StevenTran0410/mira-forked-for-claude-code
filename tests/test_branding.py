@@ -8,7 +8,7 @@ from mira.providers.base import CHECK_RUN_NAME
 
 
 def test_values_are_used() -> None:
-    assert branding.PRODUCT_NAME == "Mira forked for Claude Code"
+    assert branding.PRODUCT_NAME == "Perspecular"
     assert CHECK_RUN_NAME == branding.SHORT_NAME
     assert branding.ISSUES_URL.startswith(branding.REPO_URL)
 

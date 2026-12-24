@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Tests for GitHub provider."""
 
 from __future__ import annotations
@@ -386,7 +386,7 @@ class TestPostReviewGracefulDegradation:
         # Summary-only call is the last /reviews call and has comments=[].
         final = review_calls[-1]
         assert final.get("comments") == []
-        assert "Mira fork Review Summary" in final.get("body", "")
+        assert "Perspecular Review Summary" in final.get("body", "")
 
     @pytest.mark.asyncio
     async def test_partial_individual_success(self):
@@ -643,7 +643,7 @@ class TestCheckRuns:
         args, kwargs = mock_post.call_args
         assert args[0].endswith("/repos/o/r/check-runs")
         body = kwargs["json"]
-        assert body["name"] == "Mira fork"
+        assert body["name"] == "Perspecular"
         assert body["head_sha"] == "deadbeef"
         assert body["status"] == "in_progress"
         assert body["details_url"] == "https://github.com/o/r/pull/1"
@@ -1409,7 +1409,7 @@ class TestFormatCommentBodyDismissHint:
 
     def test_default_bot_name(self):
         body = _format_comment_body(self._make_comment())
-        assert "> Not useful? Reply `@mira-fork reject` to dismiss this suggestion." in body
+        assert "> Not useful? Reply `@perspecular reject` to dismiss this suggestion." in body
 
     def test_custom_bot_name(self):
         body = _format_comment_body(self._make_comment(), bot_name="mybot")

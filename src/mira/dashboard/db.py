@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Application database for auth (users, sessions).
 
 Supports PostgreSQL via DATABASE_URL or SQLite fallback for local dev.
@@ -275,7 +275,55 @@ CREATE TABLE IF NOT EXISTS finding_verdicts (
     finding_id TEXT NOT NULL,
     verdict TEXT NOT NULL,
     note TEXT NOT NULL DEFAULT '',
+    resolution TEXT NOT NULL DEFAULT '',  -- '' | fixed | accepted
     PRIMARY KEY (platform, owner, repo, pr_number, finding_id)
+);
+
+-- Every defect of a repository once, from pull request reviews and audits.
+CREATE TABLE IF NOT EXISTS findings (
+    platform TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    symbol TEXT NOT NULL DEFAULT '',
+    line INTEGER NOT NULL DEFAULT 0,
+    quote TEXT NOT NULL DEFAULT '',
+    severity TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL,                  -- pr | audit
+    verification TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'open',    -- open | fixed | accepted | dismissed | withdrawn
+    verdict TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    prs TEXT NOT NULL DEFAULT '[]',        -- numbers of the pull requests that show it
+    repaired_in INTEGER NOT NULL DEFAULT 0, -- pull request that repairs it and is not merged yet
+    first_sha TEXT NOT NULL DEFAULT '',
+    last_sha TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    PRIMARY KEY (platform, owner, repo, id)
+);
+
+-- Generated knowledge as JSON: kind is 'book' or 'audit'. Every version is kept.
+CREATE TABLE IF NOT EXISTS knowledge (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    commit_sha TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    body TEXT NOT NULL
+);
+
+-- Paid work that finished, so a stopped or repeated job never pays for it twice.
+CREATE TABLE IF NOT EXISTS knowledge_steps (
+    key TEXT PRIMARY KEY,
+    output TEXT NOT NULL,
+    cost_usd REAL NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS poll_state (
@@ -514,7 +562,55 @@ CREATE TABLE IF NOT EXISTS finding_verdicts (
     finding_id TEXT NOT NULL,
     verdict TEXT NOT NULL,
     note TEXT NOT NULL DEFAULT '',
+    resolution TEXT NOT NULL DEFAULT '',  -- '' | fixed | accepted
     PRIMARY KEY (platform, owner, repo, pr_number, finding_id)
+);
+
+-- Every defect of a repository once, from pull request reviews and audits.
+CREATE TABLE IF NOT EXISTS findings (
+    platform TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    symbol TEXT NOT NULL DEFAULT '',
+    line INTEGER NOT NULL DEFAULT 0,
+    quote TEXT NOT NULL DEFAULT '',
+    severity TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL,                  -- pr | audit
+    verification TEXT NOT NULL DEFAULT '',
+    state TEXT NOT NULL DEFAULT 'open',    -- open | fixed | accepted | dismissed | withdrawn
+    verdict TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    prs TEXT NOT NULL DEFAULT '[]',        -- numbers of the pull requests that show it
+    repaired_in INTEGER NOT NULL DEFAULT 0, -- pull request that repairs it and is not merged yet
+    first_sha TEXT NOT NULL DEFAULT '',
+    last_sha TEXT NOT NULL DEFAULT '',
+    created_at DOUBLE PRECISION NOT NULL,
+    updated_at DOUBLE PRECISION NOT NULL,
+    PRIMARY KEY (platform, owner, repo, id)
+);
+
+-- Generated knowledge as JSON: kind is 'book' or 'audit'. Every version is kept.
+CREATE TABLE IF NOT EXISTS knowledge (
+    id SERIAL PRIMARY KEY,
+    kind TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    repo TEXT NOT NULL,
+    commit_sha TEXT NOT NULL DEFAULT '',
+    created_at DOUBLE PRECISION NOT NULL,
+    body TEXT NOT NULL
+);
+
+-- Paid work that finished, so a stopped or repeated job never pays for it twice.
+CREATE TABLE IF NOT EXISTS knowledge_steps (
+    key TEXT PRIMARY KEY,
+    output TEXT NOT NULL,
+    cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+    created_at DOUBLE PRECISION NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS poll_state (
@@ -817,6 +913,13 @@ class AppDatabase:
             self._sqlite_conn.execute(
                 "ALTER TABLE users ADD COLUMN last_login_at REAL NOT NULL DEFAULT 0"
             )
+        verdict_cols = {
+            r[1] for r in self._sqlite_conn.execute("PRAGMA table_info(finding_verdicts)")
+        }
+        if "resolution" not in verdict_cols:
+            self._sqlite_conn.execute(
+                "ALTER TABLE finding_verdicts ADD COLUMN resolution TEXT NOT NULL DEFAULT ''"
+            )
         cols = {r[1] for r in self._sqlite_conn.execute("PRAGMA table_info(repos)").fetchall()}
         if "last_indexed_at" not in cols:
             self._sqlite_conn.execute(
@@ -925,6 +1028,10 @@ class AppDatabase:
                     "ALTER TABLE repos ADD COLUMN IF NOT EXISTS conventions TEXT NOT NULL DEFAULT ''"
                 )
                 cur.execute("ALTER TABLE repos ADD COLUMN IF NOT EXISTS private BOOLEAN")
+                cur.execute(
+                    "ALTER TABLE finding_verdicts ADD COLUMN IF NOT EXISTS "
+                    "resolution TEXT NOT NULL DEFAULT ''"
+                )
                 cur.execute(
                     "ALTER TABLE repos ADD COLUMN IF NOT EXISTS "
                     "base_branch_policy TEXT NOT NULL DEFAULT ''"
@@ -2387,11 +2494,17 @@ class AppDatabase:
         )
         return jobs, total
 
-    def claim_due_paused(self, now: float, limit: int = 1) -> list[ReviewJob]:
-        """Take queued jobs and paused jobs that are due; each is handed out once."""
+    def claim_due_paused(
+        self, now: float, limit: int = 1, *, knowledge: bool = False
+    ) -> list[ReviewJob]:
+        """Take queued jobs and paused jobs that are due; each is handed out once.
+
+        Books and audits run for hours, so they have a queue of their own.
+        """
+        only = "kind IN ('book', 'audit')" if knowledge else "kind NOT IN ('book', 'audit')"
         candidates = self._job_rows(
             "SELECT id, state FROM review_jobs "
-            "WHERE state = 'queued' OR (state = 'paused' AND resume_at <= ?) "
+            f"WHERE {only} AND (state = 'queued' OR (state = 'paused' AND resume_at <= ?)) "
             "ORDER BY resume_at, id LIMIT ?",
             (now, limit),
         )
@@ -2473,8 +2586,28 @@ class AppDatabase:
         rows = self._job_rows("SELECT job_id, report FROM review_reports", ())
         return {job_id: json.loads(report) for job_id, report in rows}
 
+    def insert_knowledge(self, values: tuple) -> int:
+        sql = (
+            "INSERT INTO knowledge (kind, platform, owner, repo, commit_sha, created_at, body) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id"
+        )
+        if self._backend == "sqlite":
+            assert self._sqlite_conn is not None
+            with self._job_lock:
+                row_id = self._sqlite_conn.execute(sql, values).fetchone()[0]
+                self._sqlite_conn.commit()
+            return row_id
+        with self._pg_cursor() as cur:
+            cur.execute(sql.replace("?", "%s"), values)
+            return cur.fetchone()[0]
+
     def set_finding_verdict(
-        self, job: ReviewJob, finding_id: str, verdict: str | None, note: str = ""
+        self,
+        job: ReviewJob,
+        finding_id: str,
+        verdict: str | None,
+        note: str = "",
+        resolution: str = "",
     ) -> None:
         key = (job.platform, job.owner, job.repo, job.pr_number, finding_id)
         if verdict is None:
@@ -2486,21 +2619,24 @@ class AppDatabase:
             return
         self._write(
             "INSERT INTO finding_verdicts "
-            "(platform, owner, repo, pr_number, finding_id, verdict, note) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT(platform, owner, repo, pr_number, finding_id) "
-            "DO UPDATE SET verdict = excluded.verdict, note = excluded.note",
-            (*key, verdict, note),
+            "(platform, owner, repo, pr_number, finding_id, verdict, note, resolution) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(platform, owner, repo, pr_number, finding_id) DO UPDATE SET "
+            "verdict = excluded.verdict, note = excluded.note, resolution = excluded.resolution",
+            (*key, verdict, note, resolution),
         )
 
     def finding_verdicts(self) -> dict[tuple, dict[str, str]]:
         """Keyed by (platform, owner, repo, pr_number, finding_id)."""
         rows = self._job_rows(
-            "SELECT platform, owner, repo, pr_number, finding_id, verdict, note "
+            "SELECT platform, owner, repo, pr_number, finding_id, verdict, note, resolution "
             "FROM finding_verdicts",
             (),
         )
-        return {tuple(row[:5]): {"verdict": row[5], "note": row[6]} for row in rows}
+        return {
+            tuple(row[:5]): {"verdict": row[5], "note": row[6], "resolution": row[7]}
+            for row in rows
+        }
 
     def wake_usage_limited_jobs(self, now: float) -> int:
         """Make jobs waiting on the usage limit due at once."""

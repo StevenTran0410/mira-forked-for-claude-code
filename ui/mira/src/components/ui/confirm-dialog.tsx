@@ -1,4 +1,4 @@
-// Modified by the Mira forked for Claude Code project; see NOTICE.
+// Modified by the Perspecular project; see NOTICE.
 import { Loader2 } from "lucide-react"
 import { useRef } from "react"
 

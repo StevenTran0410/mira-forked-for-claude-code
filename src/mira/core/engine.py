@@ -1,14 +1,15 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Main review orchestration engine."""
 
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 from mira.branding import DEFAULT_MENTION, SHORT_NAME
@@ -16,7 +17,7 @@ from mira.deployment import local_only
 
 if TYPE_CHECKING:
     from mira.claude_code.checkout import Checkout
-    from mira.core.claude_reviewer import ClaudeReviewer, Verdict
+    from mira.core.claude_reviewer import ClaudeReviewer, ReviewContext, Verdict
     from mira.core.git_snapshot import GitSnapshot
     from mira.llm.base import LLMProviderProtocol
 
@@ -685,6 +686,8 @@ class ReviewEngine:
         self._index_was_empty = False
         self._agentic_source_fetcher: SourceFetcher | None = None
         self._agentic_repo_tree: list[str] = []
+        # Somebody asked for the whole pull request, not only for what is new.
+        self.full_review = False
         # Set once the PR itself says the review did not complete.
         self._failure_reported = False
 
@@ -1063,13 +1066,16 @@ class ReviewEngine:
         checkout: Checkout,
         audit: list[dict],
         held_back: list[ReviewComment],
+        impact: str = "",
     ) -> list[ReviewComment]:
         """Keep what Claude confirms; scanner findings are facts and are not judged."""
         assert self.claude_reviewer is not None
         candidates = [c for c in comments if c.source_pass not in ("secrets", "osv")]
         if not candidates:
             return comments
-        verdicts = await self.claude_reviewer.verify(candidates, files, checkout)
+        verdicts = await self.claude_reviewer.verify(candidates, files, checkout, impact)
+        from mira.core.claude_reviewer import corrected
+
         dropped: set[int] = set()
         for comment, verdict in zip(candidates, verdicts, strict=True):
             audit.append(
@@ -1078,6 +1084,11 @@ class ReviewEngine:
             )
             if verdict.verdict != "confirmed":
                 dropped.add(id(comment))
+            elif verdict.severity:
+                # Drafts were rated too high in a third of the cases and never too low.
+                comment.severity = min(comment.severity, Severity.from_str(verdict.severity))
+            if verdict.unsupported:
+                comment.body = corrected(comment.body, verdict.unsupported) or comment.body
             if verdict.verdict == "uncertain":
                 held_back.append(comment)
         for index, keep in _duplicates(verdicts):
@@ -1278,6 +1289,14 @@ class ReviewEngine:
                     for t in all_bot_threads
                     if t.is_resolved
                 ]
+            # Nothing is posted in local-only mode, so the threads cannot tell the round.
+            if self.dry_run and local_only() and not is_review_rest and not self.full_review:
+                from mira.dashboard.api import _app_db
+
+                if _app_db.get_last_reviewed_sha(
+                    pr_info.owner, pr_info.repo, pr_info.number, platform=pr_info.platform
+                ):
+                    review_round = 2
         except Exception as exc:
             logger.warning("Failed to compute review round: %s", exc)
 
@@ -2079,6 +2098,13 @@ class ReviewEngine:
         checkout = None
         if claude is not None and claude_pr is not None:
             checkout = await claude.checkout(self.provider, claude_pr)
+        knowledge = None
+        if checkout is not None and claude_pr is not None:
+            from mira.kb.for_review import ForReview
+
+            knowledge = await ForReview.open(
+                checkout, claude_pr, index=self.config.review.impact_context
+            )
 
         python_source: tuple[SourceFetcher, set[str]] | None = None
         verify_python = (
@@ -2238,11 +2264,16 @@ class ReviewEngine:
 
         expanded = expand_context(filtered, self.config.review.context_lines)
 
-        chunks = chunk_files(
-            expanded,
-            max_tokens=self.config.llm.max_context_tokens,
-            provider=self.llm,
-        )
+        if knowledge is not None:
+            from mira.kb.batches import related_batches
+
+            chunks = await _asyncio.to_thread(related_batches, expanded, knowledge.snapshot)
+        else:
+            chunks = chunk_files(
+                expanded,
+                max_tokens=self.config.llm.max_context_tokens,
+                provider=self.llm,
+            )
 
         checked_calls: list[CheckedCall] = []
         if verify_python and (local_snapshot is not None or len(chunks) > 1):
@@ -2568,11 +2599,14 @@ class ReviewEngine:
 
         claude_errors: list[Exception] = []
 
-        async def _claude_chunk(idx: int, chunk: ReviewChunk) -> _ChunkOutcome:
-            assert claude is not None and checkout is not None
+        async def _claude_context(chunk: ReviewChunk) -> ReviewContext:
+            assert knowledge is not None
             from mira.core.claude_reviewer import ReviewContext
 
-            context = ReviewContext(
+            used_in, known = await knowledge.context(chunk.files)
+            return ReviewContext(
+                impact=used_in,
+                known=known,
                 pr_title=pr_title,
                 pr_description=pr_description,
                 learned_rules=learned_rules,
@@ -2585,6 +2619,32 @@ class ReviewEngine:
                 },
                 review_round=review_round,
             )
+
+        async def _second_look(chunk: ReviewChunk) -> list[ReviewComment]:
+            assert claude is not None and checkout is not None and knowledge is not None
+            context = await _claude_context(chunk)
+            context.functions = await _asyncio.to_thread(knowledge.functions, chunk.files)
+            paths = [f.path for f in chunk.files]
+            async with semaphore:
+                try:
+                    raw = await claude.review(chunk.files, context, checkout, second_look=True)
+                    found = convert_to_review_comments(
+                        parse_llm_response(raw), valid_paths, diff_files=chunk.files
+                    )
+                except Exception as exc:
+                    # A usage limit is remembered by the reviewer and stops the review below.
+                    logger.warning("Second look at %s failed: %s", ", ".join(paths[:8]), exc)
+                    audit.append({"stage": "second_look_failed", "paths": paths})
+                    return []
+            examined = len(json.loads(raw).get("examined", []))
+            audit.append(
+                {"stage": "second_look", "listed": len(context.functions), "examined": examined}
+            )
+            return [replace(c, source_pass="second_look") for c in found]
+
+        async def _claude_chunk(idx: int, chunk: ReviewChunk) -> _ChunkOutcome:
+            assert claude is not None and checkout is not None
+            context = await _claude_context(chunk)
             raw = ""
             async with semaphore:
                 try:
@@ -2614,6 +2674,12 @@ class ReviewEngine:
 
         review_one = _review_chunk if claude is None else _claude_chunk
         review_task = _asyncio.gather(*[review_one(i, c) for i, c in enumerate(chunks)])
+        second_chunks: list[ReviewChunk] = []
+        if claude is not None and claude.claude.second_look and knowledge is not None:
+            second_chunks, left = await _asyncio.to_thread(knowledge.second_looks, expanded)
+            if left:
+                audit.append({"stage": "second_look_left_out", "paths": left})
+        second_task = _asyncio.gather(*[_second_look(c) for c in second_chunks])
         # Per-chunk executors (fresh per call) so each chunk gets its own
         # 50KB tool-output budget; one shared executor would let an early
         # chunk exhaust the budget and wedge later chunks.
@@ -2708,8 +2774,9 @@ class ReviewEngine:
             dependency_comments,
             osv_comments,
             secrets_comments,
+            second_comments,
         ) = await _asyncio.gather(
-            review_task, security_task, dependency_task, osv_task, secrets_task
+            review_task, security_task, dependency_task, osv_task, secrets_task, second_task
         )
 
         if claude is not None:
@@ -2778,6 +2845,7 @@ class ReviewEngine:
         all_comments.extend(osv_comments)
         audit.append({"stage": "drafted", "chunk": "secrets", "count": len(secrets_comments)})
         all_comments.extend(secrets_comments)
+        all_comments.extend(c for found in second_comments for c in found)
 
         failed_paths = sorted(
             {path for failure in chunk_failures for path in failure.paths if path}
@@ -2794,13 +2862,24 @@ class ReviewEngine:
                     "count": len(verified_comments),
                 }
             )
-        all_comments = verified_comments + [classify_severity(c) for c in all_comments]
-
-        final_comments = filter_noise(
-            all_comments,
-            self.config.filter,
-            review_round=review_round,
-        )
+        if claude is None:
+            all_comments = verified_comments + [classify_severity(c) for c in all_comments]
+            final_comments = filter_noise(
+                all_comments,
+                self.config.filter,
+                review_round=review_round,
+            )
+        else:
+            # The verify pass decides, so a doubtful draft is checked instead of dropped.
+            lenient = self.config.filter.model_copy(
+                update={
+                    "confidence_threshold": min(0.4, self.config.filter.confidence_threshold),
+                    "category_confidence_thresholds": {},
+                    "min_severity": "nitpick",
+                    "max_comments": len(all_comments),
+                }
+            )
+            final_comments = filter_noise(all_comments, lenient, across_files=False)
         _audit_stage(audit, "noise_filter", all_comments, final_comments)
 
         # Dedupe against still-open threads before self-critique, so we don't
@@ -2820,11 +2899,40 @@ class ReviewEngine:
         # the team's documented preferences so the critic doesn't strip
         # findings that enforce them as "style nits".
         critique_candidates = [c for c in final_comments if c.source_pass != SOURCE_PASS]
-        if claude is not None and checkout is not None:
+        fixed_findings: list[dict] = []
+        outdated_statements: list[dict] = []
+        if claude is not None and checkout is not None and knowledge is not None:
+            kept = []
+            for comment in final_comments:
+                if reason := knowledge.turned_down(comment):
+                    audit.append(_audit_drop(comment, "turned_down", reason))
+                else:
+                    kept.append(comment)
             # A failure here fails the review: unchecked findings are never posted.
+            used, _ = await knowledge.context(filtered)
             final_comments = await self._verify_with_claude(
-                final_comments, filtered, checkout, audit, held_back
+                kept, filtered, checkout, audit, held_back, used
             )
+            before = final_comments
+            final_comments = filter_noise(
+                final_comments,
+                self.config.filter.model_copy(
+                    update={"confidence_threshold": 0.0, "category_confidence_thresholds": {}}
+                ),
+                across_files=False,
+            )
+            if review_round > 1:
+                final_comments = [c for c in final_comments if c.severity >= Severity.WARNING]
+            _audit_stage(audit, "after_verify", before, final_comments)
+            outdated_statements = await _asyncio.to_thread(knowledge.outdated, filtered)
+            if earlier := knowledge.to_recheck(filtered):
+                try:
+                    fixed_findings = await claude.recheck(earlier, checkout)
+                except UsageLimitError:
+                    raise
+                except Exception as exc:
+                    # They stay open, which is the safe side.
+                    logger.warning("Earlier findings were not rechecked: %s", exc)
         elif critique_candidates and self.config.review.self_critique:
             # A dependency finding can land on a manifest that lost the size
             # cull and so isn't in `filtered`. The critic grades on the hunk
@@ -2935,4 +3043,6 @@ class ReviewEngine:
             dependency_failures=dependency_failures,
             audit=audit,
             unverified_findings=held_back,
+            fixed_findings=fixed_findings,
+            outdated_statements=outdated_statements,
         )

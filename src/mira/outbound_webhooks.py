@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Outbound webhook notifications (Slack / Microsoft Teams / generic JSON).
 
 Mira can POST to user-configured endpoints when interesting things happen —

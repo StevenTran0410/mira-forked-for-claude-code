@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Configuration loading and validation for Mira."""
 
 from __future__ import annotations
@@ -260,6 +260,8 @@ class OverlapConfig(BaseModel):
 class ReviewConfig(BaseModel):
     # "builtin": chunked prompts. "claude_code": Claude Code reads a checkout.
     engine: Literal["builtin", "claude_code"] = "builtin"
+    # Tell the Claude Code engine where changed functions are used outside the diff.
+    impact_context: bool = True
     context_lines: int = Field(default=3, ge=0)
     # Total diff size cap. Above this, the diff is *not* truncated arbitrarily —
     # files are ranked by priority and the lowest-priority files are skipped
@@ -281,7 +283,7 @@ class ReviewConfig(BaseModel):
     focus_only_on_problems: bool = False
     walkthrough: bool = True
     walkthrough_sequence_diagram: bool = True
-    # Write an AI-generated "Summary by Mira fork" release-notes block into the
+    # Write an AI-generated "Summary by Perspecular" release-notes block into the
     # PR/MR description body. "disable" (default) = off; "append" = add/update the
     # marked block preserving the author's description; "replace" = set the entire
     # body to the summary block. Requires review.walkthrough: true (content derives
@@ -436,6 +438,8 @@ class ClaudeConfig(BaseModel):
     review_model: str = "sonnet"
     verify_model: str = "sonnet"
     effort: str = "medium"
+    # A second reader goes through every changed function. Can cost more than the first reading.
+    second_look: bool = True
 
 
 class PollingConfig(BaseModel):

@@ -1,4 +1,4 @@
-// Modified by the Mira forked for Claude Code project; see NOTICE.
+// Modified by the Perspecular project; see NOTICE.
 // Shared API response/request types. Re-exported from `lib/api.ts`, so
 // `import { RepoListItem } from "@/lib/api"` continues to work.
 
@@ -13,6 +13,10 @@ export interface RepoListItem {
   installation_id: number
   error: string
   last_indexed: string | null
+  // What the code map holds, and what the setup asks for ("" = default branch).
+  indexed_ref: string
+  indexed_commit: string
+  chosen_ref: string
 }
 
 export interface SymbolModel {

@@ -108,12 +108,30 @@ def _section(prompt: str, heading: str) -> str:
 
 def _review(prompt: str) -> dict[str, Any]:
     comments = []
-    for path in _section(prompt, "Changed files (use only these paths)").splitlines():
+    for path in _section(prompt, "Changed files").splitlines():
         file = Path(path)
         if file.is_file():
             text = file.read_text(encoding="utf-8", errors="replace")
             comments += [_finding(path, n, title, text) for n, title in _scan(text)]
     return {"comments": comments, "summary": f"{len(comments)} possible problem(s)."}
+
+
+def _recheck(prompt: str) -> dict[str, Any]:
+    answers = []
+    earlier, _ = json.JSONDecoder().raw_decode(_section(prompt, "Earlier findings"))
+    for finding in earlier:
+        file = Path(finding["path"])
+        text = file.read_text(encoding="utf-8", errors="replace") if file.is_file() else ""
+        still = any(title == finding["title"] for _, title in _scan(text))
+        answers.append(
+            {
+                "index": finding["index"],
+                "state": "open" if still else "fixed",
+                "reason": "read the code",
+                "evidence": {"path": finding["path"], "line": 1},
+            }
+        )
+    return {"answers": answers}
 
 
 def _verify(prompt: str) -> dict[str, Any]:
@@ -156,7 +174,7 @@ def _thread_check(prompt: str) -> str:
 
 
 def _summaries(system: str) -> str:
-    listed = system.split("## Files to Summarize", 1)[1]
+    listed = re.split(r"^## Files(?: to Summarize)?$", system, maxsplit=1, flags=re.MULTILINE)[1]
     paths = re.findall(r"^### (\S+)\n```", listed, re.MULTILINE)
     return json.dumps(
         {"files": [{"path": p, "summary": f"Helpers in {p}.", "symbols": []} for p in paths]}
@@ -172,6 +190,7 @@ def _kind(system: str, schema: dict[str, Any] | None) -> str:
     properties = (schema or {}).get("properties", {})
     for key, kind in (
         ("verdicts", "verify"),
+        ("answers", "recheck"),
         ("comments", "review"),
         ("change_groups", "walkthrough"),
         ("intent", "thread_reply"),
@@ -180,7 +199,7 @@ def _kind(system: str, schema: dict[str, Any] | None) -> str:
             return kind
     if "whether code review issues have been fixed" in system:
         return "thread_check"
-    if "## Files to Summarize" in system:
+    if "## Files to Summarize" in system or "You index a repository." in system:
         return "summarize"
     if "For each directory below" in system:
         return "directories"
@@ -303,6 +322,8 @@ def main() -> None:
         structured = _review(prompt)
     elif kind == "verify":
         structured = _verify(prompt)
+    elif kind == "recheck":
+        structured = _recheck(prompt)
     elif kind == "walkthrough":
         structured = _walkthrough(prompt)
     elif kind == "thread_reply":

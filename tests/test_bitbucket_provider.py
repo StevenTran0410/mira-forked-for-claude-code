@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Tests for BitbucketProvider, BitbucketRepoFetcher and Bitbucket auth helpers."""
 
 from __future__ import annotations
@@ -1005,7 +1005,7 @@ class TestReviewBuildStatus:
                 {
                     "key": "mira-review",
                     "state": "INPROGRESS",
-                    "name": "Mira fork review",
+                    "name": "Perspecular review",
                     "url": "https://bitbucket.org/acme/widgets/pull-requests/7",
                     "description": "Mira is analyzing…",
                 },

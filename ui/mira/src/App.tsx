@@ -1,4 +1,4 @@
-// Modified by the Mira forked for Claude Code project; see NOTICE.
+// Modified by the Perspecular project; see NOTICE.
 import { useEffect, useState } from "react"
 import { BrowserRouter, Navigate, Route, Routes } from "react-router"
 
@@ -24,6 +24,11 @@ import { SetupPage } from "@/pages/setup"
 import { RulesPage } from "@/pages/rules"
 import { ClaudeSettingsPage } from "@/pages/claude-settings"
 import { EvaluationPage } from "@/pages/evaluation"
+import { FindingsPage } from "@/pages/findings"
+import { AuditDetailPage } from "@/pages/audit-detail"
+import { AuditsPage } from "@/pages/audits"
+import { WikiPage } from "@/pages/wiki"
+import { WikiReaderPage } from "@/pages/wiki-reader"
 import { ReviewDetailPage } from "@/pages/review-detail"
 import { ReviewsPage } from "@/pages/reviews"
 import { ChangePasswordPage } from "@/pages/change-password"
@@ -227,8 +232,13 @@ export function App() {
           <Route index element={<DashboardPage />} />
           <Route path="activity" element={<ActivityPage />} />
           <Route path="reviews" element={<ReviewsPage />} />
+          <Route path="findings" element={<FindingsPage />} />
           <Route path="evaluation" element={<EvaluationPage />} />
           <Route path="reviews/:id" element={<ReviewDetailPage />} />
+          <Route path="wiki" element={<WikiPage />} />
+          <Route path="wiki/:id/:slug?" element={<WikiReaderPage />} />
+          <Route path="audits" element={<AuditsPage />} />
+          <Route path="audits/:id" element={<AuditDetailPage />} />
           <Route path="repos" element={<ReposPage />} />
           <Route path="repos/*" element={<RepoDetailPage />} />
           <Route path="contributors" element={<ContributorsPage />} />

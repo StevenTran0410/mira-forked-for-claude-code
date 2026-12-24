@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 # The server: dashboard, webhook route and poller. Claude Code is not in this image.
 
 # ── Stage 1: build the React UI ───────────────────────────────────
@@ -15,14 +15,14 @@ RUN npm run build
 
 # ── Stage 2: backend + bundled UI ─────────────────────────────────
 FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
-LABEL org.opencontainers.image.source="https://github.com/StevenTran0410/mira-forked-for-claude-code"
-LABEL org.opencontainers.image.description="Self-hostable AI code reviewer"
+LABEL org.opencontainers.image.source="https://github.com/StevenTran0410/perspecular"
+LABEL org.opencontainers.image.description="Self-hosted code review, documentation and audit of your repositories"
 LABEL org.opencontainers.image.licenses="Apache-2.0"
 
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE NOTICE /app/
 COPY src /app/src
-RUN pip install --no-cache-dir "/app[serve,bedrock]"
+RUN pip install --no-cache-dir "/app[serve,bedrock,mcp]"
 
 # Codex CLI is bundled for the optional codex-cli backend. Keep the version
 # pinned above so image rebuilds do not silently change the review runtime.

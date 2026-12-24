@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Bitbucket Cloud provider using the REST 2.0 API (``api.bitbucket.org/2.0``).
 
 Mirrors GitHubProvider but speaks Bitbucket Cloud: pull requests live under

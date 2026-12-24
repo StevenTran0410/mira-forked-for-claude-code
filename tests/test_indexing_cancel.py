@@ -1,3 +1,4 @@
+# Modified by the Perspecular project; see NOTICE.
 """Tests for cancellable indexing."""
 
 from __future__ import annotations
@@ -84,7 +85,7 @@ async def test_index_repo_raises_on_cancel(tmp_path, monkeypatch):
         async def repo_tarball(self, owner, repo, ref, max_file_size=1_048_576, **kwargs):
             return {p: f"# contents of {p}\n{_content_pad}" for p in _files}
 
-    async def fake_summarize_batch(batch, llm, sem):
+    async def fake_summarize_batch(batch, llm, sem, _hybrid=None):
         return [
             (path, content, {"summary": "x", "symbols": [], "imports": []})
             for path, content in batch

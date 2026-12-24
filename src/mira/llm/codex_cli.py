@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Codex CLI-backed provider using the local Codex OAuth session.
 
 This provider intentionally keeps Mira's review contract unchanged: callers pass

@@ -1,9 +1,9 @@
-<!-- Modified by the Mira forked for Claude Code project; see NOTICE. -->
+<!-- Modified by the Perspecular project; see NOTICE. -->
 # Data Privacy and Security
 
 ## Reporting a vulnerability
 
-Use GitHub private vulnerability reporting: [Report a vulnerability](https://github.com/StevenTran0410/mira-forked-for-claude-code/security/advisories/new). Do not open a public issue.
+Use GitHub private vulnerability reporting: [Report a vulnerability](https://github.com/StevenTran0410/perspecular/security/advisories/new). Do not open a public issue.
 
 Include steps to reproduce, affected versions and any suggested mitigation. This is a small independent fork: there is no response-time commitment and no bug bounty.
 

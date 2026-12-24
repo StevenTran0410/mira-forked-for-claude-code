@@ -1,5 +1,5 @@
-<!-- Modified by the Mira forked for Claude Code project; see NOTICE. -->
-# Contributing to Mira forked for Claude Code
+<!-- Modified by the Perspecular project; see NOTICE. -->
+# Contributing to Perspecular
 
 Thanks for your interest in contributing. This guide covers setup, the
 contribution flow, and the few quality gates we expect before a PR lands.
@@ -14,8 +14,8 @@ This project uses [uv](https://github.com/astral-sh/uv) for Python dependency
 management. The lockfile is committed.
 
 ```bash
-git clone https://github.com/StevenTran0410/mira-forked-for-claude-code.git
-cd mira-forked-for-claude-code
+git clone https://github.com/StevenTran0410/perspecular.git
+cd perspecular
 
 # Install deps (uv reads pyproject.toml + uv.lock)
 uv sync --extra dev --extra serve
@@ -81,7 +81,7 @@ CI runs the same matrix on Python 3.11 and 3.12.
 ## Reporting bugs
 
 Use the bug-report template at
-<https://github.com/StevenTran0410/mira-forked-for-claude-code/issues/new/choose>. Include:
+<https://github.com/StevenTran0410/perspecular/issues/new/choose>. Include:
 
 - Steps to reproduce (a minimal repro is best)
 - Expected vs. actual behavior

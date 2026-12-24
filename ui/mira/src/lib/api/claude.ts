@@ -9,12 +9,12 @@ export interface ClaudeSettingsValues {
   review_model: string
   verify_model: string
   effort: string
+  second_look: boolean
   review_max_turns: number
   timeout_seconds: number
   polling_enabled: boolean
   polling_interval_seconds: number
   local_only: boolean
-  compare_bot: string
 }
 
 export type ClaudeSettingKey = keyof ClaudeSettingsValues

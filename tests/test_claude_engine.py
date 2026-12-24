@@ -7,6 +7,7 @@ import pytest
 
 from mira.claude_code.settings import engine_for
 from mira.config import MiraConfig
+from mira.core.claude_reviewer import ClaudeReviewer
 from mira.exceptions import LLMError, UsageLimitError
 from mira.platforms.handlers import build_engine
 from mira.platforms.review_jobs import run_job
@@ -99,13 +100,17 @@ async def test_usage_limit_pauses_and_posts_nothing(rig, db, scenarios):
     assert len(rig.fake.calls()) == calls
 
 
-@pytest.mark.parametrize("scenarios", [("ok_structured", "garbage"), ("not_logged_in",)])
-async def test_a_failed_review_or_verify_is_visible(rig, db, scenarios):
+# Without a login the review waits for it, but the pull request says so at once.
+@pytest.mark.parametrize(
+    ("scenarios", "state"),
+    [(("ok_structured", "garbage"), "failed"), (("not_logged_in",), "paused")],
+)
+async def test_a_failed_review_or_verify_is_visible(rig, db, scenarios, state):
     rig.fake.set(*scenarios, structured=answer())
     provider = rig.provider()
     await run(rig, provider, rig.engine(provider))
 
-    assert job(db).state == "failed" and job(db).reason_code.startswith("claude_")
+    assert job(db).state == state and job(db).reason_code.startswith("claude_")
     assert posted(provider) == [] and check(provider)[0] == "failure"
     assert "Review failed" in provider.comments[0]
     assert rig.left_over() == []
@@ -244,3 +249,110 @@ async def test_skipped_files_make_coverage_incomplete(tmp_path, fake_claude, mon
 
     assert len(result.skipped_paths) == 1
     assert result.outcome.coverage == "incomplete"
+
+
+@pytest.fixture
+def asked(monkeypatch):
+    """Answers per kind of question instead of one for all; records what was asked."""
+    calls: list[tuple[str, str, str]] = []
+    answers: dict = {}
+
+    async def ask(_self, _model, system, prompt, schema, _checkout):
+        if "verdicts" in schema["properties"]:
+            kind = "verify"
+        else:
+            kind = "second" if "examined" in schema["properties"] else "review"
+        calls.append((kind, system, prompt))
+        given = answers.get(kind, answer([]))
+        if isinstance(given, Exception):
+            raise given
+        return given
+
+    monkeypatch.setattr(ClaudeReviewer, "_ask", ask)
+    return calls, answers
+
+
+LONG = "--- /dev/null\n+++ b/app.py\n@@ -0,0 +1,40 @@\n" + "".join(
+    f"+value_{i} = {i}\n" for i in range(40)
+)
+
+
+def long_rig(fake_claude, tmp_path, monkeypatch):
+    text = "".join(f"value_{i} = {i}\n" for i in range(40))
+    return Rig(fake_claude, tmp_path, monkeypatch, files=[entry("app.py", text)])
+
+
+async def test_a_second_reader_adds_findings_and_says_so(
+    db, asked, fake_claude, tmp_path, monkeypatch
+):
+    rig = long_rig(fake_claude, tmp_path, monkeypatch)
+    calls, answers = asked
+    answers["review"] = answer([finding(title="First", existing_code="value_0 = 0")])
+    more = [finding(title="Other", line=9, existing_code="value_8 = 8")]
+    walked = {"function": "f", "tried": "0", "result": "wrong", "outcome": "fails"}
+    answers["second"] = answer(more) | {"examined": [walked]}
+    answers["verify"] = answer([], [verdict(0), verdict(1, line=9)])
+    provider = rig.provider(diff=LONG)
+    result = await run(rig, provider, rig.engine(provider))
+    assert sorted(posted(provider)) == ["First", "Other"]
+    assert [kind for kind, _, _ in calls].count("second") == 1
+    assert {c.title: c.source_pass for c in result.comments}["Other"] == "second_look"
+    rows = {f["title"]: f["pass"] for f in db.get_review_report(job(db).id)["findings"]}
+    assert rows["Other"] == "second_look" != rows["First"]
+    assert [a["examined"] for a in result.audit if a["stage"] == "second_look"] == [1]
+
+
+async def test_a_failed_second_reader_does_not_lose_the_review(
+    db, asked, fake_claude, tmp_path, monkeypatch
+):
+    rig = long_rig(fake_claude, tmp_path, monkeypatch)
+    _, answers = asked
+    answers["review"] = answer([finding(title="First", existing_code="value_0 = 0")])
+    answers["second"] = LLMError("claude_timeout", seconds=1)
+    answers["verify"] = answer([], [verdict(0)])
+    provider = rig.provider(diff=LONG)
+    result = await run(rig, provider, rig.engine(provider))
+    assert posted(provider) == ["First"]
+    assert [a["paths"] for a in result.audit if a["stage"] == "second_look_failed"] == [["app.py"]]
+
+
+async def test_the_second_reader_can_be_turned_off(asked, fake_claude, tmp_path, monkeypatch, db):
+    rig = long_rig(fake_claude, tmp_path, monkeypatch)
+    provider = rig.provider(diff=LONG)
+    engine = rig.engine(provider)
+    engine.claude_reviewer.claude.second_look = False
+    await run(rig, provider, engine)
+    assert [kind for kind, _, _ in asked[0]] == ["review"]
+
+
+@pytest.mark.parametrize("given, kept", [("warning", "WARNING"), ("blocker", "WARNING")])
+async def test_the_check_lowers_a_severity_and_never_raises_it(rig, asked, given, kept):
+    _, answers = asked
+    drafted = "blocker" if given == "warning" else "warning"
+    answers["review"] = answer([finding(severity=drafted)])
+    answers["verify"] = answer([], [verdict() | {"severity": given}])
+    provider = rig.provider()
+    result = await run(rig, provider, rig.engine(provider))
+    assert [c.severity.name for c in result.comments] == [kept]
+
+
+async def test_sentences_the_code_does_not_support_are_removed(rig, asked):
+    _, answers = asked
+    body = "The value is lost. It also deletes\nthe backup. Return it."
+    answers["review"] = answer([finding(body=body)])
+    answers["verify"] = answer(
+        [], [verdict() | {"unsupported": ["It also deletes the backup.", "Not in the text."]}]
+    )
+    provider = rig.provider()
+    result = await run(rig, provider, rig.engine(provider))
+    assert [c.body for c in result.comments] == ["The value is lost. Return it."]
+
+
+async def test_a_quote_that_is_not_in_the_file_proves_nothing(rig, asked):
+    _, answers = asked
+    answers["review"] = answer()
+    proof = {"path": "app.py", "line": 1, "existing_code": "launch_rocket()"}
+    answers["verify"] = answer([], [verdict() | {"evidence": proof}])
+    provider = rig.provider()
+    result = await run(rig, provider, rig.engine(provider))
+    assert result.comments == [] and len(result.unverified_findings) == 1

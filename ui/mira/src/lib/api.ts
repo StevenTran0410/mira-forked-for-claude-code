@@ -1,4 +1,4 @@
-// Modified by the Mira forked for Claude Code project; see NOTICE.
+// Modified by the Perspecular project; see NOTICE.
 // API client. The methods are organized into per-domain modules under
 // `lib/api/`; this file composes them into the single `api` object and
 // re-exports the shared types, so `import { api, SomeType } from "@/lib/api"`
@@ -8,6 +8,8 @@ import { activityApi } from "./api/activity"
 import { claudeApi } from "./api/claude"
 import { contributorsApi } from "./api/contributors"
 import { evaluationApi } from "./api/evaluation"
+import { findingsApi } from "./api/findings"
+import { knowledgeApi } from "./api/knowledge"
 import { packagesApi } from "./api/packages"
 import { relationshipsApi } from "./api/relationships"
 import { reposApi } from "./api/repos"
@@ -38,4 +40,6 @@ export const api = {
   ...reviewInsightsApi,
   ...claudeApi,
   ...evaluationApi,
+  ...knowledgeApi,
+  ...findingsApi,
 }

@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Repo content fetching for the indexer, per platform.
 
 Indexing operates on a whole repo (tree, file contents, tarball) with no PR in
@@ -215,6 +215,32 @@ class GitHubRepoFetcher:
         except Exception as exc:
             logger.warning("Failed to fetch default branch for %s/%s: %s", owner, repo, exc)
             return "main"
+
+    async def branch_names(self, owner: str, repo: str) -> list[str]:
+        """Up to 500 branches, for a person to choose from."""
+        names: list[str] = []
+        async with httpx.AsyncClient() as client:
+            for page in range(1, 6):
+                resp = await client.get(
+                    f"{self._api}/repos/{owner}/{repo}/branches",
+                    params={"per_page": 100, "page": page},
+                    headers=self._headers(),
+                    timeout=15,
+                )
+                resp.raise_for_status()
+                found = [str(b["name"]) for b in resp.json()]
+                names += found
+                if len(found) < 100:
+                    break
+        return names
+
+    async def commit_of(self, owner: str, repo: str, ref: str) -> str:
+        """The commit behind a branch, tag or (short) commit."""
+        url = f"{self._api}/repos/{owner}/{repo}/commits/{quote(ref, safe='')}"
+        data = await _fetch_branch(url, self._headers())
+        commit = _branch_sha(data, "sha")
+        self._snapshot_trees[owner, repo, commit] = _branch_sha(data, "commit", "tree", "sha")
+        return commit
 
     async def branch_head(self, owner: str, repo: str, branch: str) -> str:
         url = f"{self._api}/repos/{owner}/{repo}/branches/{quote(branch, safe='')}"

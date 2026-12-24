@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Dynamic model catalog — lists models from the configured backend.
 
 The static registry (llm/models.json) uses OpenRouter-style ids, so a

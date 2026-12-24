@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Tests for review engine."""
 
 from __future__ import annotations
@@ -913,7 +913,7 @@ class TestReviewEngine:
         bodies = [c[0][1] for c in mock_provider.post_comment.call_args_list]
         bodies.extend(c[0][2] for c in mock_provider.update_comment.call_args_list)
         combined = "\n".join(bodies)
-        assert "## Mira fork PR Walkthrough" in combined
+        assert "## Perspecular PR Walkthrough" in combined
         assert "PR walkthrough summary." in combined
 
     @pytest.mark.asyncio
@@ -2149,6 +2149,7 @@ class TestIncrementalDiff:
 
         mock_db = MagicMock()
         mock_db.get_last_reviewed_sha = MagicMock(return_value="OLD_SHA")
+        mock_db.get_setting = MagicMock(return_value=None)  # publishing is on
         mock_db.get_repo = MagicMock(return_value=None)
         mock_db.set_last_reviewed_sha = MagicMock()
         monkeypatch.setattr("mira.dashboard.api._app_db", mock_db)

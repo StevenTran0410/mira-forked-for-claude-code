@@ -24,6 +24,8 @@ export const KIND_LABELS: Record<string, string> = {
   review_rest: "Remaining files",
   ask: "Question",
   index: "Indexing",
+  book: "Wiki",
+  audit: "Repository audit",
 }
 
 export const ENGINE_LABELS: Record<string, string> = {
@@ -35,6 +37,18 @@ export const REASONS: Record<string, Explanation> = {
   usage_limit: {
     title: "The Claude usage limit is reached.",
     next: "The job resumes by itself after the limit resets. An admin can resume it now from the Claude Code settings.",
+  },
+  files_skipped: {
+    title: "Some files were not reviewed in this pass.",
+    next: "Files over the pass limit follow in the next pass. A file that is too large by itself needs a person.",
+  },
+  budget_or_failures: {
+    title: "The job stopped before everything was covered.",
+    next: "Start it again with a budget: finished parts are kept and cost nothing.",
+  },
+  files_left: {
+    title: "The previous pass left files over.",
+    next: "It starts by itself.",
   },
   busy: {
     title: "Waiting for another review of this pull request to finish.",
@@ -181,8 +195,8 @@ export const REASONS: Record<string, Explanation> = {
     next: "Install it in the runner, or set claude.command in the deployment config.",
   },
   claude_not_logged_in: {
-    title: "Claude Code is not logged in.",
-    next: "Run `docker compose exec runner claude auth login`, or check the API key.",
+    title: "Claude Code is not signed in.",
+    next: "Sign in on the runner. The review starts by itself within 15 minutes.",
   },
   claude_rate_limited: {
     title: "Claude was busy or rate limited.",
@@ -366,6 +380,24 @@ export function formatNumber(n: number): string {
 export function formatCost(usd: number): string {
   if (!usd) return "—"
   return usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`
+}
+
+export const SEVERITIES: [string, string][] = [
+  ["blocker", "Blockers"],
+  ["warning", "Warnings"],
+  ["suggestion", "Suggestions"],
+]
+
+export const VERIFICATION_LABELS: Record<string, string> = {
+  confirmed: "Confirmed by the second check",
+  uncertain: "Not proven by the second check",
+  not_checked: "No second check",
+}
+
+export function formatAge(epoch: number): string {
+  const hours = Math.max(Math.floor((Date.now() / 1000 - epoch) / 3600), 0)
+  if (hours < 1) return "under 1h"
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
 }
 
 export function formatDuration(seconds: number): string {

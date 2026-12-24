@@ -1,11 +1,11 @@
-<!-- Modified by the Mira forked for Claude Code project; see NOTICE. -->
+<!-- Modified by the Perspecular project; see NOTICE. -->
 # Changelog
 
 All notable changes to Mira are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Mira forked for Claude Code
+## Perspecular
 
 Changes made by this fork on top of upstream 0.11.1 (commit `96f89e3`). Everything below this section is upstream history.
 
@@ -14,10 +14,31 @@ Changes made by this fork on top of upstream 0.11.1 (commit `96f89e3`). Everythi
 - Claude Code provider and review engine with a second check pass.
 - Review jobs with visible failures; pause and resume on usage limits.
 - GitHub polling, additional dashboard pages and a Compose setup.
+- Code index built by parsers (Python, TypeScript, JavaScript), with search and callers, per commit.
+- Wiki with sequence, flow and architecture diagrams whose quotes and arrows are checked against the source.
+- Repository audit by module, riskiest first, with a budget and visible coverage.
+- `mira pr status | close | review` for people, scripts and coding agents, and `mira mcp`.
+- Reviews are told where changed functions are used outside the diff (`review.impact_context`).
+- Files over the pass limit are reviewed in further passes; a review waits for a missing login.
+- One findings list per repository, shared by reviews and audits, with its own page and API.
+- Reviews, audits and agents read what is known about a file: callers, checked wiki statements, open and turned-down findings.
+- A second reader that goes through every changed function of larger changes (`claude.second_look`).
+- The audit follows functions one by one and reports how many it followed.
+- The wiki's check sees the whole function around a quote and what it calls; half-proven sentences are mended once.
+- Earlier findings are rechecked after a push and after an audit; repairs count once they are merged.
+- Wikis follow their branch without a model and mark stale pages.
+- Code map on the repository page: modules, their imports, entry points and languages, built without a model.
+- Hybrid index on GitHub: parsers record definitions, imports and calls; a model only adds what each source file is for, from a digest and without tests. Wiki planning, audits and agents read the result.
+- Repository setup: branch, pinned tag or commit, files to leave out and an estimate before indexing. Index, wikis and audits use it; the code map follows its branch.
+- Wiki and audit jobs show how many pages or units are done.
 
 ### Changed
 
-- Product renamed; default mention is now `@mira-fork`; new neutral mark.
+- Product renamed to Perspecular; default mention is now `@perspecular`; new neutral mark.
+- A review that skipped files is reported as incomplete, not completed.
+- Rewritten prompts for review, check, audit and wiki with one shared meaning of severity and evidence. The check may lower a severity and removes sentences the code does not support.
+- Large changes are split so that files that use each other are reviewed together, and no hunk is cut off.
+- In local-only mode a push is reviewed incrementally, like in publishing mode.
 
 ### Fixed
 

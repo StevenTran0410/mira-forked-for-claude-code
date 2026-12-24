@@ -1,9 +1,11 @@
-// Modified by the Mira forked for Claude Code project; see NOTICE.
+// Modified by the Perspecular project; see NOTICE.
 import { SHORT_NAME } from "@/lib/branding"
 import {
   Activity,
   BookOpen,
+  BookText,
   Brain,
+  Bug,
   ChevronRight,
   ChevronsUpDown,
   Database,
@@ -17,6 +19,7 @@ import {
   Package,
   Settings,
   ShieldAlert,
+  SearchCheck,
   Sun,
   Users,
   Users2,
@@ -26,6 +29,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router"
 
 import { useTheme } from "@/components/theme-provider"
 import { api } from "@/lib/api"
+import { FINDINGS_CHANGED } from "@/lib/api/findings"
 import { useAuth } from "@/lib/auth-context"
 import { useAsync } from "@/lib/hooks"
 
@@ -61,6 +65,7 @@ import {
   SidebarHeader,
   SidebarInset,
   SidebarMenu,
+  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSub,
@@ -76,8 +81,11 @@ const navItems = [
   { to: "/", icon: LayoutDashboard, label: "Dashboard" },
   { to: "/activity", icon: Activity, label: "Activity" },
   { to: "/reviews", icon: ListChecks, label: "Reviews" },
+  { to: "/findings", icon: Bug, label: "Findings" },
   { to: "/evaluation", icon: Scale, label: "Evaluation" },
   { to: "/repos", icon: Database, label: "Repositories" },
+  { to: "/wiki", icon: BookText, label: "Wiki" },
+  { to: "/audits", icon: SearchCheck, label: "Audits" },
   { to: "/contributors", icon: Users2, label: "Reviewers", adminOnly: true },
   { to: "/packages", icon: Package, label: "Packages" },
   { to: "/vulnerabilities", icon: ShieldAlert, label: "Vulnerabilities" },
@@ -99,9 +107,12 @@ const settingsSubItems = [
 const PAGE_LABELS: Record<string, string> = {
   activity: "Activity",
   reviews: "Reviews",
+  findings: "Findings",
   evaluation: "Evaluation",
   claude: "Claude Code",
   repos: "Repositories",
+  wiki: "Wiki",
+  audits: "Audits",
   contributors: "Reviewers",
   packages: "Packages",
   vulnerabilities: "Vulnerabilities",
@@ -167,7 +178,8 @@ function AppBreadcrumb() {
       if (part === "new") return "New"
       return webhookName || "Webhook"
     }
-    if (parts[0] === "reviews" && i === 1) return `#${part}`
+    if (["reviews", "wiki", "audits"].includes(parts[0]!) && i === 1)
+      return `#${part}`
     return PAGE_LABELS[part] || decodeURIComponent(part)
   }
 
@@ -214,6 +226,8 @@ export function DashboardLayout() {
   const visibleNav = navItems.filter(
     (item) => !("adminOnly" in item && item.adminOnly) || user?.is_admin
   )
+
+  const urgent = useUrgentFindings()
 
   // Active styling keys off aria-current, which NavLink sets on the active
   // link — single source of truth, no parallel route-matching here.
@@ -280,6 +294,15 @@ export function DashboardLayout() {
                         <span>{item.label}</span>
                       </NavLink>
                     </SidebarMenuButton>
+                    {item.to === "/findings" && urgent > 0 && (
+                      <SidebarMenuBadge>
+                        {urgent}
+                        <span className="sr-only">
+                          {" "}
+                          open blockers and warnings
+                        </span>
+                      </SidebarMenuBadge>
+                    )}
                   </SidebarMenuItem>
                 ))}
 
@@ -341,6 +364,23 @@ export function DashboardLayout() {
       </SidebarInset>
     </SidebarProvider>
   )
+}
+
+/** Open blockers and warnings; 0 while unknown. */
+function useUrgentFindings() {
+  const [count, setCount] = useState(0)
+  useEffect(() => {
+    const load = () =>
+      api.listFindings("open").then(
+        (rows) =>
+          setCount(rows.filter((f) => f.severity !== "suggestion").length),
+        () => {}
+      )
+    load()
+    window.addEventListener(FINDINGS_CHANGED, load)
+    return () => window.removeEventListener(FINDINGS_CHANGED, load)
+  }, [])
+  return count
 }
 
 function UserMenu() {

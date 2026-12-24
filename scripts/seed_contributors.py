@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Seed realistic contributor analytics data so the Contributors UI has
 something to show without a live GitHub backfill.
 

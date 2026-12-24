@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Click CLI for Mira."""
 
 from __future__ import annotations
@@ -20,6 +20,9 @@ from mira.core.claude_reviewer import ClaudeReviewer
 from mira.core.engine import ReviewEngine
 from mira.core.git_snapshot import GitSnapshot
 from mira.exceptions import MiraError
+from mira.kb.audit_cli import audit
+from mira.kb.book_cli import book
+from mira.kb.facts_cli import facts
 from mira.llm import create_llm
 from mira.llm.claude_cli import ClaudeCLIProvider
 from mira.models import ReviewResult, Severity
@@ -577,6 +580,24 @@ def serve(
     uvicorn.run(app, host=host, port=port)
 
 
+@main.command("mcp")
+def mcp_command() -> None:
+    """Serve findings, wiki and code facts to a coding agent over stdio (MCP)."""
+    try:
+        from mira.mcp_server import create_server
+    except ImportError as exc:
+        raise click.ClickException("Install the 'mcp' extra first") from exc
+
+    # stdout belongs to the protocol.
+    logging.basicConfig(level=logging.WARNING, stream=sys.stderr)
+    create_server().run()
+
+
+main.add_command(facts)
+main.add_command(book)
+main.add_command(audit)
+
+
 @main.command("claude-runner")
 @click.option("--host", default="127.0.0.1", show_default=True, help="Bind address")
 @click.option("--port", default=8100, show_default=True, type=int, help="Bind port")
@@ -592,6 +613,75 @@ def claude_runner(host: str, port: int) -> None:
     except MiraError as e:
         raise click.ClickException(str(e)) from e
     uvicorn.run(app, host=host, port=port)
+
+
+@main.group("pr")
+def pr() -> None:
+    """Review state of a pull request on this server, for people, scripts and coding agents."""
+
+
+_repo_option = click.option("--repo", required=True, help="owner/name")
+_platform_option = click.option("--platform", default="github", show_default=True)
+
+
+def _split_repo(repo: str) -> tuple[str, str]:
+    owner, _, name = repo.rpartition("/")
+    if not owner or not name:
+        raise click.UsageError("--repo must be in the form owner/name")
+    return owner, name
+
+
+@pr.command("status")
+@click.argument("number", type=int)
+@_repo_option
+@_platform_option
+@click.option("--sha", default="", help="Head commit to check; default: the newest one known here")
+@click.option("--json", "as_json", is_flag=True, help="Print JSON")
+def pr_status(number: int, repo: str, platform: str, sha: str, as_json: bool) -> None:
+    """Print open findings. Exit 0: reviewed and clear, 1: open findings, 2: not fully reviewed."""
+    from mira.dashboard.api import _app_db
+    from mira.pr_status import describe, state_of
+
+    state = state_of(_app_db, platform, *_split_repo(repo), number, sha)
+    click.echo(json.dumps(state, indent=2) if as_json else describe(state))
+    sys.exit(state["exit_code"])
+
+
+@pr.command("close")
+@click.argument("number", type=int)
+@click.argument("finding")
+@_repo_option
+@_platform_option
+@click.option(
+    "--as",
+    "outcome",
+    required=True,
+    type=click.Choice(["fixed", "accepted", "wrong", "trivial"]),
+    help="fixed / accepted: the finding is right. wrong / trivial: it is not worth a change.",
+)
+@click.option("--note", default="", help="Why, in one sentence")
+def pr_close(number: int, finding: str, repo: str, platform: str, outcome: str, note: str) -> None:
+    """Close one finding of a pull request."""
+    from mira.dashboard.api import _app_db
+    from mira.pr_status import close
+
+    if not close(_app_db, platform, *_split_repo(repo), finding, outcome, note):
+        raise click.ClickException(f"No finding {finding} on pull request {number}")
+    click.echo(f"{finding}: {outcome}")
+
+
+@pr.command("review")
+@click.argument("number", type=int)
+@_repo_option
+def pr_review(number: int, repo: str) -> None:
+    """Queue a review of a GitHub pull request; the running server picks it up."""
+    from mira.dashboard.api import _app_db
+    from mira.pr_status import request_review
+
+    job_id = request_review(_app_db, *_split_repo(repo), number)
+    if job_id is None:
+        raise click.ClickException(f"{repo} is not registered on this server")
+    click.echo(f"queued as job {job_id}")
 
 
 @main.command("backfill-contributors")

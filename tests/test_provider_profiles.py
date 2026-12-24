@@ -1,4 +1,4 @@
-# Modified by the Mira forked for Claude Code project; see NOTICE.
+# Modified by the Perspecular project; see NOTICE.
 """Tests for the provider-profile registry (mira.llm.provider_profiles)."""
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ class TestResolve:
         p = profiles.resolve("https://openrouter.ai/api/v1")
         assert p["name"] == "openrouter"
         assert p["model_prefix"] == "keep"
-        assert p["extra_headers"]["X-Title"] == "Mira forked for Claude Code"
+        assert p["extra_headers"]["X-Title"] == "Perspecular"
         assert p["reasoning_effort_map"] == {"max": "xhigh"}
 
     def test_trailing_slash_insensitive(self):
