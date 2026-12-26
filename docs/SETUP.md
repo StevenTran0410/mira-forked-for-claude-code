@@ -199,13 +199,23 @@ and per repository.
 - *accepted*, *dismissed*: a person decided. The same finding on the same code is not raised again.
 - *withdrawn*: its pull request was closed without a merge. It returns when that one is reopened.
 
-## Second reader
+## What a review reads and reports
 
-For changes of 30 or more lines outside tests, a second reader goes through every changed function
-with other questions: unusual values, second runs, later parts of split work, both sides of a
-contract. Its findings pass the same check. It reads up to eight parts per review, those with
-earlier defects first, and can cost more than the first reading; turn it off with **Settings >
-Claude Code > Second reader** or `claude.second_look: false`.
+The index hands the reviewer the changed functions, the places that call them and what they call, so
+it judges instead of searching. It goes through every changed function once and tries an input or an
+order of steps that may break it. A second run then checks each finding against the code.
+
+- Test files are named to the reviewer and not read for defects, unless the change is only tests.
+- Findings of the lowest level (a log line, a label, a convenience) are not posted. The report lists
+  them under *Too small to report*. Turn them on with **Settings > Claude Code > Report small
+  findings** or `claude.report_small: true`.
+
+## Models, thinking and cost
+
+With the Claude Code backend, **Settings > Models** decides for reviews, the check, audits and the
+wiki. Every review page shows the models that really ran and what each step used. The check follows
+the review model until you choose another one. A small model is cheap for indexing, but as a reviewer
+it misses most serious defects and as a checker it lets wrong ones through.
 
 ## Large pull requests
 

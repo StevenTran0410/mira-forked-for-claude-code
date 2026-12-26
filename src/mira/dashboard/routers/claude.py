@@ -17,6 +17,7 @@ from mira.claude_code.settings import (
     ClaudeSettings,
     claude_config,
     load_settings,
+    on_models_page,
     save_settings,
 )
 from mira.claude_code.types import RunnerStatus
@@ -49,7 +50,7 @@ def _defaults(config: MiraConfig) -> dict[str, Any]:
         "review_model": claude.review_model,
         "verify_model": claude.verify_model,
         "effort": claude.effort,
-        "second_look": claude.second_look,
+        "report_small": claude.report_small,
         "review_max_turns": claude.review_max_turns,
         "timeout_seconds": claude.timeout_seconds,
         "local_only": config.local_only,
@@ -93,6 +94,13 @@ def get_claude_settings() -> dict[str, Any]:
 def set_claude_settings(body: dict[str, Any], request: Request) -> dict[str, Any]:
     """Change the fields that are sent; null goes back to the deployment config."""
     _require_admin(request)
+    if on_models_page(load_config()) and (
+        moved := {"review_model", "verify_model", "effort"} & {*body}
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail={"field": sorted(moved)[0], "message": "Set this under Settings, Models"},
+        )
     merged = load_settings().model_dump()
     merged.update(body)
     # Never echo a rejected value back: it could be a pasted credential.

@@ -41,6 +41,7 @@ def verdict(index=0, value="confirmed", path="app.py", line=1) -> dict:
 def answer(comments=None, verdicts=None) -> dict:
     """One object that satisfies both the review and the verify schema."""
     return {
+        "examined": [],
         "comments": [finding()] if comments is None else comments,
         "summary": "One problem.",
         "verdicts": [verdict()] if verdicts is None else verdicts,

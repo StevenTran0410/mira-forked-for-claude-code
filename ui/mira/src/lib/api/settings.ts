@@ -1,3 +1,4 @@
+// Modified by the Perspecular project; see NOTICE.
 import { fetchJson, putJson } from "./http"
 
 export type IndexingTemperature = number | "omit"
@@ -12,6 +13,10 @@ export const settingsApi = {
       config_indexing_temperature: IndexingTemperature
       review_model: string
       security_model: string
+      check_model: string
+      check_source: "dashboard" | "config"
+      config_check_model: string
+      review_engine: "builtin" | "claude_code"
       backend: string
       indexing_source: "dashboard" | "config"
       review_source: "dashboard" | "config"
@@ -50,12 +55,14 @@ export const settingsApi = {
     security_model: string,
     review_thinking_mode: string = "off",
     api_style: string = "chat",
-    indexing_temperature?: IndexingTemperature | null
+    indexing_temperature?: IndexingTemperature | null,
+    check_model: string = ""
   ) =>
     putJson<{ ok: boolean }>("/api/settings/models", {
       indexing_model,
       review_model,
       security_model,
+      check_model,
       review_thinking_mode,
       api_style,
       indexing_temperature,
@@ -80,6 +87,9 @@ export const settingsApi = {
     }>("/api/admin/settings"),
 
   saveGlobalSettings: (
-    overrides: Record<string, Record<string, number | boolean | string | string[]>>
+    overrides: Record<
+      string,
+      Record<string, number | boolean | string | string[]>
+    >
   ) => putJson<{ ok: boolean }>("/api/admin/settings", { overrides }),
 }

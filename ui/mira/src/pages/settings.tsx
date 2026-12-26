@@ -52,6 +52,10 @@ export function SettingsPage() {
   const [indexingModel, setIndexingModel] = useState("")
   const [reviewModel, setReviewModel] = useState("")
   const [securityModel, setSecurityModel] = useState("")
+  // Second check of each finding by the Claude Code engine.
+  const [checkModel, setCheckModel] = useState("")
+  const [configCheckModel, setConfigCheckModel] = useState("")
+  const [reviewEngine, setReviewEngine] = useState("builtin")
   const [configIndexingModel, setConfigIndexingModel] = useState("")
   const [configReviewModel, setConfigReviewModel] = useState("")
   const [configSecurityModel, setConfigSecurityModel] = useState("")
@@ -105,6 +109,9 @@ export function SettingsPage() {
         setIndexingModel(m.indexing_source === "config" ? "" : m.indexing_model)
         setReviewModel(m.review_source === "config" ? "" : m.review_model)
         setSecurityModel(m.security_source === "config" ? "" : m.security_model)
+        setCheckModel(m.check_source === "config" ? "" : m.check_model)
+        setConfigCheckModel(m.config_check_model)
+        setReviewEngine(m.review_engine)
         setConfigIndexingModel(m.config_indexing_model)
         setConfigReviewModel(m.config_review_model)
         setConfigSecurityModel(m.config_security_model)
@@ -194,7 +201,8 @@ export function SettingsPage() {
         securityModel,
         thinkingMode,
         apiStyle,
-        httpBackend ? temperature : undefined
+        httpBackend ? temperature : undefined,
+        checkModel
       )
       if (httpBackend) {
         setTemperatureSource(temperature === null ? "config" : "dashboard")
@@ -649,13 +657,12 @@ export function SettingsPage() {
           <CardContent className="space-y-4">
             {claudeCli && (
               <p className="rounded-md border p-3 text-xs">
-                These models run through Claude Code and are used for indexing,
-                summaries, commands and reviews by the built-in engine. Reviews
-                by the Claude Code engine use the models in{" "}
+                Everything runs through Claude Code with the models chosen here.
+                Limits and the account are under{" "}
                 <Link to="/settings/claude" className="underline">
                   Settings, Claude Code
                 </Link>
-                .
+                . Each review shows the model that really ran.
               </p>
             )}
             <div className="space-y-2">
@@ -753,24 +760,42 @@ export function SettingsPage() {
                 configModel={configReviewModel}
               />
               <p className="text-xs text-muted-foreground">
-                Used to analyze PRs and post review comments. A more powerful
-                model gives better review quality.
+                {claudeCli
+                  ? "Reads pull requests, writes the wiki and audits repositories."
+                  : "Used to analyze PRs and post review comments. A more powerful model gives better review quality."}
               </p>
             </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Security Model</label>
-              <ModelCombobox
-                value={securityModel}
-                onChange={setSecurityModel}
-                options={securityOptions}
-                configModel={configSecurityModel}
-              />
-              <p className="text-xs text-muted-foreground">
-                Used for the dedicated security pass. Defaults to the review
-                model — set a cheaper one only if you accept lower security
-                recall.
-              </p>
-            </div>
+            {claudeCli && (
+              <div className="space-y-2">
+                <label className="text-sm font-medium">Check Model</label>
+                <ModelCombobox
+                  value={checkModel}
+                  onChange={setCheckModel}
+                  options={reviewOptions}
+                  configModel={configCheckModel}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Tries to refute each finding before you see it. Follows the
+                  review model unless you choose one.
+                </p>
+              </div>
+            )}
+            {!(claudeCli && reviewEngine === "claude_code") && (
+              <div className="space-y-2">
+                <label className="text-sm font-medium">Security Model</label>
+                <ModelCombobox
+                  value={securityModel}
+                  onChange={setSecurityModel}
+                  options={securityOptions}
+                  configModel={configSecurityModel}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Used for the dedicated security pass. Defaults to the review
+                  model — set a cheaper one only if you accept lower security
+                  recall.
+                </p>
+              </div>
+            )}
             <div className="space-y-2">
               <label className="text-sm font-medium">
                 Review Thinking Mode
@@ -789,7 +814,7 @@ export function SettingsPage() {
               </Select>
               <p className="text-xs text-muted-foreground">
                 {claudeCli
-                  ? "Passed to Claude Code as the effort level for reviews by the built-in engine. Off leaves the CLI default."
+                  ? "How long Claude thinks in reviews, wiki and audits. Low is enough for most changes; higher levels cost more tokens and tend to find more far-fetched problems. Off counts as Low, because current models always think a little."
                   : "Extended reasoning budget for reviews — improves depth on capable models at the cost of latency and tokens. Works on OpenRouter and Bedrock (Claude); on other endpoints it's skipped automatically when unsupported."}
               </p>
             </div>

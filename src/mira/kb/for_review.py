@@ -4,20 +4,25 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+from collections.abc import Callable
 from typing import Any
 
-from mira.kb.batches import second_look_batches
+from mira.kb.check import find_quote
 from mira.kb.dossier import collect
 from mira.kb.impact import changed_lines, changed_symbols, impact, open_snapshot
+from mira.kb.pack import around_change, around_places
 from mira.kb.types import Snapshot
 from mira.ledger import Ledger
-from mira.models import FileDiff, PRInfo, ReviewChunk, ReviewComment
+from mira.models import FileDiff, PRInfo, ReviewComment
 
 logger = logging.getLogger(__name__)
 
 _MAX_RECHECKS = 20
-# Each part is a model call of some minutes; a very large change would wait an hour.
-_MAX_SECOND_LOOKS = 8
+# "path:line" as findings name other places.
+_PLACE = re.compile(r"([\w./-]+\.\w+):(\d+)")
+# Path, line, quoted code and text of a finding.
+Claim = tuple[str, int, str, str]
 
 
 class ForReview:
@@ -72,19 +77,32 @@ class ForReview:
         symbols = changed_symbols(self.snapshot, files)
         return [f"{s.path}:{s.start} {s.qualname}" for s in symbols if s.kind != "class"]
 
-    def second_looks(self, files: list[FileDiff]) -> tuple[list[ReviewChunk], list[str]]:
-        """Parts for the second reader, and the files left out of a very large change."""
-        parts = second_look_batches(files, self.snapshot)
-        if len(parts) > _MAX_SECOND_LOOKS:
-            past = self._ledger.history()
+    def code(self, files: list[FileDiff]) -> str:
+        """The changed functions, who calls them and what they call; "" without an index."""
+        return self._pack(lambda snapshot: around_change(snapshot, files))
 
-            def risk(part: ReviewChunk) -> tuple[int, int]:
-                defects = sum(past.get(f.path, 0) for f in part.files)
-                return defects, len(self.functions(part.files))
+    def evidence(self, claims: list[Claim]) -> str:
+        """The code at the claims and at the places their text names."""
 
-            parts.sort(key=risk, reverse=True)
-        left = [f.path for part in parts[_MAX_SECOND_LOOKS:] for f in part.files]
-        return parts[:_MAX_SECOND_LOOKS], left
+        def collect_places(snapshot: Snapshot) -> str:
+            places = []
+            for path, line, quote, body in claims:
+                found = find_quote(snapshot.text(path) or "", quote, line) if quote else None
+                places.append((path, found[0] if found else line))
+                places += [(p, int(n)) for p, n in _PLACE.findall(body) if snapshot.text(p)]
+            return around_places(snapshot, places)
+
+        return self._pack(collect_places)
+
+    def _pack(self, build: Callable[[Snapshot], str]) -> str:
+        if self.snapshot is None:
+            return ""
+        try:
+            return build(self.snapshot)
+        except Exception as exc:
+            # The reviewer can still look things up by itself.
+            logger.warning("No code from the index for this review: %s", exc)
+            return ""
 
     def outdated(self, files: list[FileDiff]) -> list[dict[str, Any]]:
         """Wiki statements whose source is gone at this head."""

@@ -70,6 +70,14 @@ def findings_of(result: ReviewResult) -> dict[str, Any]:
             for a in checks.values()
             if a["verdict"] == "rejected"
         ],
+        "too_small": [
+            {k: a[k] for k in ("path", "line", "title", "reason")}
+            for a in result.audit
+            if a.get("stage") == "too_small"
+        ],
+        "tests_not_read": [
+            path for a in result.audit if a.get("stage") == "tests_not_read" for path in a["paths"]
+        ],
         "skipped_files": [
             {"path": path, "reason": result.skipped_reasons.get(path, "")}
             for path in sorted(result.skipped_paths)

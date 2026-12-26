@@ -136,11 +136,31 @@ def test_code_values_keep_their_bytes_unless_they_could_break_out():
     assert "@\u200bteam" in clean_value({"suggestion": "x\n```\n@team"})["suggestion"]
 
 
+async def test_code_at_a_finding_is_handed_over_and_limits_the_look_ups(setup):
+    reviewer, checkout, fake = setup
+    fake.set("ok_structured", structured={"verdicts": [verdict()]})
+    asked = []
+
+    def evidence(claims):
+        asked.append(claims)
+        return "THE CODE"
+
+    await reviewer.verify([comment()], FILES, checkout, evidence)
+    await reviewer.verify([comment()], FILES, checkout)
+    assert asked == [[("app.py", 1, "", "Fix.")]]
+    given, alone = fake.calls()
+    assert "THE CODE" in given["stdin"] and "at most 8 in all" in " ".join(
+        given["system_prompt"].split()
+    )
+    assert "at most 25 in all" in " ".join(alone["system_prompt"].split())
+    assert "{" not in given["system_prompt"] + alone["system_prompt"]
+
+
 async def test_many_findings_are_checked_in_groups_by_file(setup, monkeypatch):
     reviewer, checkout, _ = setup
     asked = []
 
-    async def ask(_model, _system, prompt, _schema, _checkout):
+    async def ask(_model, _system, prompt, _schema, _checkout, _step):
         listed = prompt.split("## Findings\n", 1)[1].split("\n\n## Diff", 1)[0]
         found = json.loads(listed)
         asked.append(sorted({f["path"] for f in found}))

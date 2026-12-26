@@ -2,7 +2,6 @@ import { useState } from "react"
 import { toast } from "sonner"
 
 import { FindingCard, Verification } from "@/components/dashboard/finding-card"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -12,7 +11,11 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { api } from "@/lib/api"
-import type { ReportFinding, ReviewReport } from "@/lib/api/evaluation"
+import type {
+  LeftOutFinding,
+  ReportFinding,
+  ReviewReport,
+} from "@/lib/api/evaluation"
 
 type Repo = { platform: string; owner: string; repo: string }
 
@@ -29,6 +32,8 @@ export function ReportFindings({
 }) {
   const findings = report.findings ?? []
   const rejected = report.rejected ?? []
+  const small = report.too_small ?? []
+  const unread = report.tests_not_read ?? []
   const skipped = report.skipped_files ?? []
   const failed = report.failed_files ?? []
   return (
@@ -75,21 +80,42 @@ export function ReportFindings({
             ))}
           </Listing>
         )}
-        {rejected.length > 0 && (
-          <Listing title={`Rejected by the second check (${rejected.length})`}>
-            {rejected.map((f, i) => (
-              <li key={i}>
-                <code className="font-mono">
-                  {f.path}:{f.line}
-                </code>{" "}
-                {f.title}
-                <span className="block text-muted-foreground">{f.reason}</span>
+        {unread.length > 0 && (
+          <Listing title={`Test files not read for defects (${unread.length})`}>
+            {unread.map((path) => (
+              <li key={path}>
+                <code className="font-mono">{path}</code>
               </li>
             ))}
           </Listing>
         )}
+        <LeftOut title="Rejected by the second check" findings={rejected} />
+        <LeftOut title="Too small to report" findings={small} />
       </CardContent>
     </Card>
+  )
+}
+
+function LeftOut({
+  title,
+  findings,
+}: {
+  title: string
+  findings: LeftOutFinding[]
+}) {
+  if (findings.length === 0) return null
+  return (
+    <Listing title={`${title} (${findings.length})`}>
+      {findings.map((f, i) => (
+        <li key={i}>
+          <code className="font-mono">
+            {f.path}:{f.line}
+          </code>{" "}
+          {f.title}
+          <span className="block text-muted-foreground">{f.reason}</span>
+        </li>
+      ))}
+    </Listing>
   )
 }
 
@@ -171,9 +197,6 @@ function Finding({
             {f.line > 0 && `:${f.line}`}
           </code>
           <Verification value={f.verification} reason={f.verification_reason} />
-          {f.pass === "second_look" && (
-            <Badge variant="outline">second look</Badge>
-          )}
         </>
       }
     />

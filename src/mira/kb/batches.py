@@ -4,34 +4,12 @@ from __future__ import annotations
 
 from collections import Counter
 
-from mira.kb.facts import is_test_file
+from mira.kb.facts import is_test_path
 from mira.kb.types import Snapshot
 from mira.models import FileDiff, ReviewChunk
 
 # One very large diff got few findings: attention is the limit, not the context window.
-MAX_CHARS = 120_000
-# The second reader follows every function by itself, so it gets less at a time.
-SECOND_LOOK_CHARS = 40_000
-_NOT_CODE = frozenset(
-    [
-        "asciidoc",
-        "css",
-        "csv",
-        "dotenv",
-        "html",
-        "ini",
-        "json",
-        "less",
-        "markdown",
-        "rst",
-        "scss",
-        "svg",
-        "tex",
-        "toml",
-        "xml",
-        "yaml",
-    ]
-)
+MAX_CHARS = 60_000
 
 
 def _size(diff: FileDiff) -> int:
@@ -86,13 +64,12 @@ def related_batches(
     return batches
 
 
-def second_look_batches(
-    files: list[FileDiff], snapshot: Snapshot | None, min_lines: int = 30
-) -> list[ReviewChunk]:
-    """Code without test files; nothing for a small change."""
-    code = [
-        f for f in files if f.language and f.language not in _NOT_CODE and not is_test_file(f.path)
-    ]
-    if sum(f.total_changes for f in code) < min_lines:
-        return []
-    return related_batches(code, snapshot, SECOND_LOOK_CHARS)
+def without_tests(files: list[FileDiff]) -> tuple[list[FileDiff], list[str]]:
+    """What is read for defects, and the test files that are only named to the reviewer.
+
+    Tests are most of many changes and almost never hold a defect worth reporting.
+    """
+    code = [f for f in files if not is_test_path(f.path)]
+    if not code:
+        return files, []
+    return code, [f.path for f in files if is_test_path(f.path)]

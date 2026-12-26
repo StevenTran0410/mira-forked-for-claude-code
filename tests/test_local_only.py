@@ -416,7 +416,7 @@ async def test_a_queued_index_retry_and_merge_index_nothing(world, monkeypatch):
 
 def test_a_setting_that_no_longer_exists_does_not_cost_the_others(world):
     world.db.set_setting(
-        SETTINGS_KEY, json.dumps({"compare_bot": "other-bot[bot]", "local_only": True})
+        SETTINGS_KEY, json.dumps({"compare_bot": "a[bot]", "second_look": True, "local_only": True})
     )
     assert load_settings() == ClaudeSettings(local_only=True)
 

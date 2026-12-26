@@ -202,6 +202,17 @@ def _usage_of(result: dict[str, Any]) -> ClaudeUsage:
     )
 
 
+def _model_of(result: dict[str, Any]) -> str:
+    used = result.get("modelUsage")
+    if not isinstance(used, dict) or not used:
+        return ""
+    written = {
+        name: _number(u.get("outputTokens")) if isinstance(u, dict) else 0
+        for name, u in used.items()
+    }
+    return str(max(written, key=lambda name: written[name]))[:100]
+
+
 def _kill_tree(proc: asyncio.subprocess.Process) -> None:
     """Kill the CLI and everything it spawned."""
     if sys.platform != "win32":
@@ -302,6 +313,8 @@ class LocalRunner:
             CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
             CLAUDE_CODE_DISABLE_CLAUDE_MDS="1",
             CLAUDE_CODE_DISABLE_AUTO_MEMORY="1",
+            # One run lasts minutes; writing to the one-hour cache costs 60% more.
+            FORCE_PROMPT_CACHING_5M="1",
         )
         if self.auth_mode == "api_key" and (key := os.environ.get("ANTHROPIC_API_KEY")):
             env["ANTHROPIC_API_KEY"] = key
@@ -508,6 +521,7 @@ class LocalRunner:
             usage=usage,
             num_turns=int(_number(data.get("num_turns"))),
             duration_ms=int(_number(data.get("duration_ms"))),
+            model=_model_of(data),
         )
 
     async def status(self) -> RunnerStatus:

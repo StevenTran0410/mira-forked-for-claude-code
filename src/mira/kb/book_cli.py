@@ -15,6 +15,7 @@ from pathlib import Path
 import click
 
 from mira.claude_code.checkout import _BANNED, Checkout
+from mira.claude_code.settings import claude_config
 from mira.config import load_config
 from mira.exceptions import LLMError, UsageLimitError
 from mira.kb.build import build_book, make_plan, mark_stale, new_calls
@@ -185,19 +186,20 @@ def build(
                 f"limit ${budget:.2f}). Continue?"
             )
         click.confirm(question, abort=True)
+        claude = claude_config(config)
         try:
             if write_plan:
-                calls = new_calls(snapshot, None, config.claude, store, budget)
+                calls = new_calls(snapshot, None, claude, store, budget)
                 planned = asyncio.run(make_plan(calls, snapshot, max_pages))
                 write_plan.write_text(dump_plan(planned), encoding="utf-8", newline="\n")
                 click.echo(f"Wrote {write_plan}")
                 return
-            with _checkout(snapshot, config.claude.checkout_dir) as checkout:
+            with _checkout(snapshot, claude.checkout_dir) as checkout:
                 result = asyncio.run(
                     build_book(
                         snapshot,
                         checkout,
-                        config.claude,
+                        claude,
                         store,
                         owner=owner,
                         repo=repo,

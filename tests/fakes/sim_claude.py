@@ -113,7 +113,8 @@ def _review(prompt: str) -> dict[str, Any]:
         if file.is_file():
             text = file.read_text(encoding="utf-8", errors="replace")
             comments += [_finding(path, n, title, text) for n, title in _scan(text)]
-    return {"comments": comments, "summary": f"{len(comments)} possible problem(s)."}
+    summary = f"{len(comments)} possible problem(s)."
+    return {"examined": [], "comments": comments, "summary": summary}
 
 
 def _recheck(prompt: str) -> dict[str, Any]:

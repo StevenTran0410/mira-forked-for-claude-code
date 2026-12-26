@@ -7,6 +7,7 @@ import copy
 import json
 import re
 import secrets
+from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,30 +28,12 @@ from mira.models import FileDiff, PRInfo, ReviewComment, UnresolvedThread
 _MAX_VERIFY_DIFF_CHARS = 1_000_000
 # With more, the check has too few turns left to read the code for each one.
 _VERIFY_AT_ONCE = 12
+# Look-ups the prompt allows: with the code handed over, and when the index has none to give.
+_LOOK_UPS, _LOOK_UPS_ALONE = 8, 25
+_CHANGED_CODE = "the diff, the changed functions, places that call them and functions they call"
+_CODE_AT = "the findings, the code at each of them, its callers and what it calls"
 CONFIRMED, REJECTED, UNCERTAIN = "confirmed", "rejected", "uncertain"
 _LEVELS = ["blocker", "warning", "suggestion"]
-
-
-def _review_schema() -> dict[str, Any]:
-    """The shared review schema without what this engine's prompt does not use."""
-    schema: dict[str, Any] = copy.deepcopy(SUBMIT_REVIEW_TOOL["function"]["parameters"])  # type: ignore[index]
-    del schema["properties"]["metadata"]
-    schema["properties"]["key_issues"]["description"] = "The zero to three most important ones."
-    comment = schema["properties"]["comments"]["items"]["properties"]
-    del comment["agent_prompt"]
-    comment["severity"]["enum"] = _LEVELS
-    return schema
-
-
-_PLACE = {
-    "type": ["object", "null"],
-    "properties": {
-        "path": {"type": "string"},
-        "line": {"type": "integer"},
-        "existing_code": {"type": "string"},
-    },
-}
-REVIEW_SCHEMA = _review_schema()
 
 
 _TEXT = {"type": "string"}
@@ -68,12 +51,31 @@ EXAMINED = {
         "required": ["function", "tried", "result", "outcome"],
     },
 }
-SECOND_LOOK_SCHEMA = {
-    **REVIEW_SCHEMA,
+
+
+def _review_schema() -> dict[str, Any]:
+    """The shared review schema without what this engine's prompt does not use."""
+    schema: dict[str, Any] = copy.deepcopy(SUBMIT_REVIEW_TOOL["function"]["parameters"])  # type: ignore[index]
+    del schema["properties"]["metadata"]
+    schema["properties"]["key_issues"]["description"] = "The zero to three most important ones."
+    comment = schema["properties"]["comments"]["items"]["properties"]
+    del comment["agent_prompt"]
+    comment["severity"]["enum"] = _LEVELS
     # First, so that the comments follow from it.
-    "properties": {"examined": EXAMINED, **REVIEW_SCHEMA["properties"]},
-    "required": ["examined", *REVIEW_SCHEMA["required"]],
+    schema["properties"] = {"examined": EXAMINED, **schema["properties"]}
+    schema["required"] = ["examined", *schema["required"]]
+    return schema
+
+
+_PLACE = {
+    "type": ["object", "null"],
+    "properties": {
+        "path": {"type": "string"},
+        "line": {"type": "integer"},
+        "existing_code": {"type": "string"},
+    },
 }
+REVIEW_SCHEMA = _review_schema()
 _VERIFY_SCHEMA = {
     "type": "object",
     "properties": {
@@ -132,8 +134,12 @@ class ReviewContext:
     impact: str = ""
     # What the wiki and earlier findings say about these files.
     known: str = ""
-    # "path:line name" of what the change adds or modifies, for the second reader.
+    # "path:line name" of what the change adds or modifies.
     functions: list[str] = field(default_factory=list)
+    # Code around the change, from the index.
+    code: str = ""
+    # Changed test files, which are named and not read.
+    tests: list[str] = field(default_factory=list)
     review_round: int = 1
 
 
@@ -223,7 +229,11 @@ def _review_data(files: list[FileDiff], context: ReviewContext, notes: list[str]
     if notes:
         parts.append("## Files missing from the checkout\n" + "\n".join(notes))
     parts.append("## Changed files\n" + "\n".join(f.path for f in files))
+    if context.tests:
+        parts.append("## Changed test files (not shown)\n" + "\n".join(context.tests))
     parts.append("## Diff\n" + "\n\n".join(build_file_context_string(f) for f in files))
+    if context.code:
+        parts.append(f"## Code around the change\n{context.code}")
     return "\n\n".join(parts)
 
 
@@ -243,6 +253,11 @@ def _proof(root: Path, evidence: dict[str, Any]) -> int:
         found = find_quote(text, quote, line)
         return found[0] if found else 0
     return line if 1 <= line <= len(text.splitlines()) else 0
+
+
+def _instructions(prompt: str, tag: str, given: str, code: str, count: int = 0) -> str:
+    look_ups = max(_LOOK_UPS, count) if code else _LOOK_UPS_ALONE
+    return prompts.fill(prompt, tag, given=given if code else "the diff", lookups=look_ups)
 
 
 def _verdicts(structured: Any, count: int, root: Path) -> list[Verdict]:
@@ -333,6 +348,14 @@ def _has_code(root: Path, path: str, quote: str) -> bool:
     return bool(find_quote(target.read_text(encoding="utf-8", errors="replace"), quote))
 
 
+# Gives the code at findings: path, line, quoted code and text of each.
+Evidence = Callable[[list[tuple[str, int, str, str]]], str]
+
+
+def _no_evidence(_claims: list[tuple[str, int, str, str]]) -> str:
+    return ""
+
+
 class ClaudeReviewer:
     """One per review run: owns the checkout and counts what Claude used."""
 
@@ -350,6 +373,10 @@ class ClaudeReviewer:
     @property
     def usage(self) -> dict[str, Any]:
         return self._client.usage
+
+    @property
+    def steps(self) -> dict[str, dict[str, Any]]:
+        return self._client.steps
 
     @property
     def usage_limit(self) -> UsageLimitError | None:
@@ -375,7 +402,7 @@ class ClaudeReviewer:
             await context.__aexit__(None, None, None)
 
     async def _ask(
-        self, model: str, system: str, prompt: str, schema: dict, checkout_id: str
+        self, model: str, system: str, prompt: str, schema: dict, checkout_id: str, step: str
     ) -> Any:
         request = ClaudeRequest(
             prompt=prompt,
@@ -387,20 +414,17 @@ class ClaudeReviewer:
             max_turns=self.claude.review_max_turns,
             timeout_seconds=self.claude.timeout_seconds,
         )
-        return (await self._client.send(request)).structured
+        return (await self._client.send(request, step)).structured
 
     async def review(
         self,
         files: list[FileDiff],
         context: ReviewContext,
         checkout: Checkout,
-        *,
-        second_look: bool = False,
     ) -> str:
         """Findings as the JSON the built-in review returns."""
         tag = _new_tag()
-        system = prompts.REVIEW + (prompts.SECOND_LOOK if second_look else "")
-        system = prompts.fill(system, tag, max_turns=self.claude.review_max_turns)
+        system = _instructions(prompts.REVIEW, tag, _CHANGED_CODE, context.code)
         # Appended after filling in, so a team's own rules are taken as they are.
         if rules := _trusted_rules(context, self.config):
             system = f"{system}\n\n{rules}"
@@ -408,8 +432,9 @@ class ClaudeReviewer:
             f"{_data_block(tag, _review_data(files, context, checkout.notes))}\n\n"
             "Review the change shown in the data block above."
         )
-        schema = SECOND_LOOK_SCHEMA if second_look else REVIEW_SCHEMA
-        structured = await self._ask(self.claude.review_model, system, prompt, schema, checkout.id)
+        structured = await self._ask(
+            self.claude.review_model, system, prompt, REVIEW_SCHEMA, checkout.id, "review"
+        )
         return json.dumps(structured)
 
     async def verify(
@@ -417,12 +442,12 @@ class ClaudeReviewer:
         findings: list[ReviewComment],
         files: list[FileDiff],
         checkout: Checkout,
-        impact: str = "",
+        evidence: Evidence = _no_evidence,
     ) -> list[Verdict]:
         """One verdict per finding, in order. A failure raises."""
         groups = _groups([f.path for f in findings], _VERIFY_AT_ONCE)
         answers = await asyncio.gather(
-            *(self._verify([findings[i] for i in g], files, checkout, impact) for g in groups)
+            *(self._verify([findings[i] for i in g], files, checkout, evidence) for g in groups)
         )
         result = [Verdict() for _ in findings]
         for group, verdicts in zip(groups, answers, strict=True):
@@ -434,7 +459,11 @@ class ClaudeReviewer:
         return result
 
     async def _verify(
-        self, findings: list[ReviewComment], files: list[FileDiff], checkout: Checkout, impact: str
+        self,
+        findings: list[ReviewComment],
+        files: list[FileDiff],
+        checkout: Checkout,
+        evidence: Evidence,
     ) -> list[Verdict]:
         tag = _new_tag()
         listed = [
@@ -451,21 +480,28 @@ class ClaudeReviewer:
         ]
         paths = {f.path for f in findings}
         diff = "\n\n".join(build_file_context_string(f) for f in files if f.path in paths)
-        uses = f"## Known uses of the changed code (incomplete)\n{impact}\n\n" if impact else ""
+        code = await asyncio.to_thread(
+            evidence, [(f.path, f.line, f.existing_code, f.body) for f in findings]
+        )
         data = (
-            f"{uses}## Findings\n{json.dumps(listed, indent=1)}\n\n"
+            f"## Findings\n{json.dumps(listed, indent=1)}\n\n"
             f"## Diff\n{diff[:_MAX_VERIFY_DIFF_CHARS]}"
         )
+        if code:
+            data = f"{data}\n\n## Code\n{code}"
         structured = await self._ask(
             self.claude.verify_model,
-            prompts.fill(prompts.VERIFY, tag, max_turns=self.claude.review_max_turns),
+            _instructions(prompts.VERIFY, tag, f"{_CODE_AT}, and the diff", code),
             f"{_data_block(tag, data)}\n\nCheck every finding in the data block above.",
             _VERIFY_SCHEMA,
             checkout.id,
+            "check",
         )
         return await asyncio.to_thread(_verdicts, structured, len(findings), checkout.path)
 
-    async def recheck(self, earlier: list[dict[str, Any]], checkout: Checkout) -> list[dict]:
+    async def recheck(
+        self, earlier: list[dict[str, Any]], checkout: Checkout, evidence: Evidence = _no_evidence
+    ) -> list[dict]:
         """Those of ``earlier`` that the current code no longer has, with the reason."""
         tag = _new_tag()
         listed = [
@@ -476,12 +512,18 @@ class ClaudeReviewer:
             }
             for i, f in enumerate(earlier)
         ]
+        code = await asyncio.to_thread(
+            evidence, [(f["path"], f["line"], f["quote"], f["body"]) for f in earlier]
+        )
+        data = f"## Earlier findings\n{json.dumps(listed, indent=1)}"
+        if code:
+            data = f"{data}\n\n## Code\n{code}"
         structured = await self._ask(
             self.claude.verify_model,
-            prompts.fill(prompts.RECHECK, tag, max_turns=self.claude.review_max_turns),
-            f"{_data_block(tag, f'## Earlier findings{chr(10)}{json.dumps(listed, indent=1)}')}"
-            "\n\nCheck every finding in the data block above.",
+            _instructions(prompts.RECHECK, tag, _CODE_AT, code, len(earlier)),
+            f"{_data_block(tag, data)}\n\nCheck every finding in the data block above.",
             _RECHECK_SCHEMA,
             checkout.id,
+            "recheck",
         )
         return await asyncio.to_thread(_fixed, structured, earlier, checkout.path)

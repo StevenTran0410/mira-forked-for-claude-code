@@ -169,6 +169,7 @@ async def register_bitbucket_repo(body: BitbucketRepoRegister, request: Request)
 
 @router.get("/api/settings/models", response_model=ModelsResponse)
 async def get_models() -> ModelsResponse:
+    from mira.claude_code.settings import claude_config, load_settings, on_models_page
     from mira.config import load_config
     from mira.dashboard.model_catalog import active_backend, build_options, fetch_catalog
     from mira.dashboard.models_config import (
@@ -199,6 +200,19 @@ async def get_models() -> ModelsResponse:
 
     backend = active_backend(config.llm)
     catalog = await fetch_catalog(config.llm)
+    config_review = get_review_model(config.llm)
+    check, config_check = "", ""
+    db_check = _api._app_db.get_setting("check_model")
+    if on_models_page(config):
+        # Shown as the reviews use them, a value saved on the Claude Code page included.
+        claude = claude_config(config)
+        old = load_settings()
+        review, check, thinking = claude.review_model, claude.verify_model, claude.effort
+        db_review = db_review or old.review_model
+        db_check = db_check or old.verify_model
+        config_review = config.claude.review_model
+        named = "verify_model" in config.claude.model_fields_set
+        config_check = config.claude.verify_model if named else review
 
     return ModelsResponse(
         indexing_model=indexing,
@@ -212,7 +226,11 @@ async def get_models() -> ModelsResponse:
         review_source="dashboard" if db_review else "config",
         security_source="dashboard" if db_security else "config",
         config_indexing_model=get_indexing_model(config.llm),
-        config_review_model=get_review_model(config.llm),
+        config_review_model=config_review,
+        check_model=check,
+        check_source="dashboard" if db_check else "config",
+        config_check_model=config_check,
+        review_engine=load_settings().engine or config.review.engine,
         config_security_model=get_security_model(config.llm),
         indexing_options=[ModelOption(**m) for m in build_options(backend, catalog, "indexing")],
         review_options=[ModelOption(**m) for m in build_options(backend, catalog, "review")],
@@ -287,7 +305,11 @@ def set_global_settings(body: GlobalSettingsUpdate, request: Request) -> dict:
 @router.put("/api/settings/models")
 def set_models(body: ModelsUpdate, request: Request) -> dict:
     _require_admin(request)
+    from mira.claude_code.settings import load_settings, on_models_page, save_settings
+    from mira.config import load_config
     from mira.dashboard.models_config import API_STYLE_VALUES, THINKING_MODE_VALUES
+    from mira.exceptions import LLMError
+    from mira.llm.claude_cli import claude_model
 
     if body.review_thinking_mode not in THINKING_MODE_VALUES:
         raise HTTPException(
@@ -299,6 +321,16 @@ def set_models(body: ModelsUpdate, request: Request) -> dict:
             status_code=400,
             detail=f"{body.api_style!r} is not a valid API style.",
         )
+    claude_only = on_models_page(load_config())
+    if claude_only:
+        named = (body.indexing_model, body.review_model, body.security_model, body.check_model)
+        for model in filter(None, map(str.strip, named)):
+            try:
+                claude_model(model)
+            except LLMError as exc:
+                raise HTTPException(
+                    status_code=400, detail=f"{model!r} is not a Claude model or alias."
+                ) from exc
     # "" clears the override so mira.yaml is authoritative again. Any other id
     # is stored as-is — the dashboard accepts the same free-form model ids as
     # mira.yaml (the dropdown still guides toward registry models), and the
@@ -306,6 +338,11 @@ def set_models(body: ModelsUpdate, request: Request) -> dict:
     _api._app_db.set_setting("indexing_model", body.indexing_model.strip())
     _api._app_db.set_setting("review_model", body.review_model.strip())
     _api._app_db.set_setting("security_model", body.security_model.strip())
+    _api._app_db.set_setting("check_model", body.check_model.strip())
+    if claude_only:
+        # This page is the only place now; an older value must not come back later.
+        moved = {"review_model": None, "verify_model": None, "effort": None}
+        save_settings(load_settings().model_copy(update=moved))
     # Older clients omit this field; null explicitly clears the override.
     if "indexing_temperature" in body.model_fields_set:
         _api._app_db.set_setting(

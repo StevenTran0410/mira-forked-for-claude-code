@@ -22,7 +22,8 @@ Changes made by this fork on top of upstream 0.11.1 (commit `96f89e3`). Everythi
 - Files over the pass limit are reviewed in further passes; a review waits for a missing login.
 - One findings list per repository, shared by reviews and audits, with its own page and API.
 - Reviews, audits and agents read what is known about a file: callers, checked wiki statements, open and turned-down findings.
-- A second reader that goes through every changed function of larger changes (`claude.second_look`).
+- Reviewers get the changed functions, their callers and what they call from the index instead of searching for them, and go through every changed function once.
+- Settings, Models decides the review model, the check model and the thinking level when everything runs on Claude Code. A review shows the models that really ran and the usage per step.
 - The audit follows functions one by one and reports how many it followed.
 - The wiki's check sees the whole function around a quote and what it calls; half-proven sentences are mended once.
 - Earlier findings are rechecked after a push and after an audit; repairs count once they are merged.
@@ -36,6 +37,7 @@ Changes made by this fork on top of upstream 0.11.1 (commit `96f89e3`). Everythi
 
 - Product renamed to Perspecular; default mention is now `@perspecular`; new neutral mark.
 - A review that skipped files is reported as incomplete, not completed.
+- Findings of the lowest level are listed in the report and not posted (`claude.report_small`). Changed test files are named to the reviewer and not read for defects.
 - Rewritten prompts for review, check, audit and wiki with one shared meaning of severity and evidence. The check may lower a severity and removes sentences the code does not support.
 - Large changes are split so that files that use each other are reviewed together, and no hunk is cut off.
 - In local-only mode a push is reviewed incrementally, like in publishing mode.

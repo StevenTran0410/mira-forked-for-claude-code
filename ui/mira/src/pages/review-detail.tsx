@@ -4,9 +4,7 @@ import { Link, useParams } from "react-router"
 import { toast } from "sonner"
 
 import { StateBadge, Time } from "@/components/dashboard/job-state"
-import {
-  ReportFindings,
-} from "@/components/dashboard/report-findings"
+import { ReportFindings } from "@/components/dashboard/report-findings"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -35,6 +33,13 @@ import {
   SEVERITY_STYLES,
   STATE_LABELS,
 } from "@/lib/review-text"
+
+const STEP_LABELS: Record<string, string> = {
+  review: "Reading",
+  check: "Check of the findings",
+  recheck: "Earlier findings",
+  other: "Overview and summary",
+}
 
 const RETRYABLE = ["paused", "incomplete", "failed", "skipped"]
 
@@ -112,6 +117,7 @@ function ReviewDetail({ id }: { id: string }) {
       ? `Index of ${repo}`
       : job.pr_title || `Pull request #${job.pr_number}`
   const isReview = job.kind === "review" || job.kind === "review_rest"
+  const steps = Object.entries(job.report?.steps ?? {})
   const result = job.report?.knowledge_id
   const reason = job.reason_code ? explain(job.reason_code, job.reason) : null
   const canRetry =
@@ -346,6 +352,22 @@ function ReviewDetail({ id }: { id: string }) {
                   </div>
                 ))}
               </dl>
+              {steps.length > 0 && (
+                <ul className="mt-3 space-y-2 border-t pt-3 tabular-nums">
+                  {steps.map(([name, used]) => (
+                    <li key={name}>
+                      <p className="flex justify-between gap-3 font-medium">
+                        {STEP_LABELS[name] ?? name}
+                        <span>{formatCost(used.cost_usd)}</span>
+                      </p>
+                      <p className="text-muted-foreground">
+                        {used.models.join(", ") || "—"}, {used.calls} calls,{" "}
+                        {used.turns} turns, {formatNumber(used.tokens)} tokens
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </CardContent>
           </Card>
         </div>

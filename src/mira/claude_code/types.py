@@ -48,6 +48,8 @@ class ClaudeResult(BaseModel):
     # so it can be higher than the limit.
     num_turns: int = 0
     duration_ms: int = 0
+    # The model that wrote most of the answer, as the CLI reports it.
+    model: str = ""
 
 
 class RunnerStatus(BaseModel):

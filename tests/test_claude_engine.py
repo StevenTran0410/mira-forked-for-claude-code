@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from unittest.mock import AsyncMock
 
 import pytest
@@ -251,78 +252,88 @@ async def test_skipped_files_make_coverage_incomplete(tmp_path, fake_claude, mon
     assert result.outcome.coverage == "incomplete"
 
 
+def listed(prompt: str) -> list[dict]:
+    return json.JSONDecoder().raw_decode(prompt.split("## Findings\n", 1)[1])[0]
+
+
 @pytest.fixture
 def asked(monkeypatch):
     """Answers per kind of question instead of one for all; records what was asked."""
     calls: list[tuple[str, str, str]] = []
     answers: dict = {}
 
-    async def ask(_self, _model, system, prompt, schema, _checkout):
-        if "verdicts" in schema["properties"]:
-            kind = "verify"
-        else:
-            kind = "second" if "examined" in schema["properties"] else "review"
+    async def ask(_self, _model, system, prompt, _schema, _checkout, step):
+        kind = {"check": "verify"}.get(step, step)
         calls.append((kind, system, prompt))
         given = answers.get(kind, answer([]))
-        if isinstance(given, Exception):
-            raise given
-        return given
+        return given(prompt) if callable(given) else given
 
     monkeypatch.setattr(ClaudeReviewer, "_ask", ask)
     return calls, answers
 
 
-LONG = "--- /dev/null\n+++ b/app.py\n@@ -0,0 +1,40 @@\n" + "".join(
-    f"+value_{i} = {i}\n" for i in range(40)
-)
-
-
-def long_rig(fake_claude, tmp_path, monkeypatch):
-    text = "".join(f"value_{i} = {i}\n" for i in range(40))
-    return Rig(fake_claude, tmp_path, monkeypatch, files=[entry("app.py", text)])
-
-
-async def test_a_second_reader_adds_findings_and_says_so(
-    db, asked, fake_claude, tmp_path, monkeypatch
-):
-    rig = long_rig(fake_claude, tmp_path, monkeypatch)
+async def test_a_change_is_read_once_and_every_function_is_accounted_for(rig, asked, db):
     calls, answers = asked
-    answers["review"] = answer([finding(title="First", existing_code="value_0 = 0")])
-    more = [finding(title="Other", line=9, existing_code="value_8 = 8")]
     walked = {"function": "f", "tried": "0", "result": "wrong", "outcome": "fails"}
-    answers["second"] = answer(more) | {"examined": [walked]}
-    answers["verify"] = answer([], [verdict(0), verdict(1, line=9)])
-    provider = rig.provider(diff=LONG)
-    result = await run(rig, provider, rig.engine(provider))
-    assert sorted(posted(provider)) == ["First", "Other"]
-    assert [kind for kind, _, _ in calls].count("second") == 1
-    assert {c.title: c.source_pass for c in result.comments}["Other"] == "second_look"
-    rows = {f["title"]: f["pass"] for f in db.get_review_report(job(db).id)["findings"]}
-    assert rows["Other"] == "second_look" != rows["First"]
-    assert [a["examined"] for a in result.audit if a["stage"] == "second_look"] == [1]
+    answers["review"] = answer() | {"examined": [walked]}
+    answers["verify"] = answer([], [verdict()])
+    result = await run(rig, provider := rig.provider(), rig.engine(provider))
+    assert posted(provider) == ["Broken"]
+    assert [kind for kind, _, _ in calls] == ["review", "verify"]
+    assert [a["examined"] for a in result.audit if a["stage"] == "examined"] == [1]
 
 
-async def test_a_failed_second_reader_does_not_lose_the_review(
-    db, asked, fake_claude, tmp_path, monkeypatch
-):
-    rig = long_rig(fake_claude, tmp_path, monkeypatch)
-    _, answers = asked
-    answers["review"] = answer([finding(title="First", existing_code="value_0 = 0")])
-    answers["second"] = LLMError("claude_timeout", seconds=1)
-    answers["verify"] = answer([], [verdict(0)])
-    provider = rig.provider(diff=LONG)
-    result = await run(rig, provider, rig.engine(provider))
-    assert posted(provider) == ["First"]
-    assert [a["paths"] for a in result.audit if a["stage"] == "second_look_failed"] == [["app.py"]]
+@pytest.mark.parametrize("report_small", [False, True])
+async def test_small_findings_are_listed_and_not_posted(rig, asked, db, report_small):
+    calls, answers = asked
+    second = {"line": 2, "existing_code": "second = 2"}
+    answers["review"] = answer(
+        [
+            finding(title="Real", severity="warning", category="performance"),
+            finding(title="Wording", severity="suggestion", category="configuration", **second),
+            finding(title="Overrated", severity="warning", category="bug", **second),
+        ]
+    )
 
+    def judged(prompt):
+        titles = [f["title"] for f in listed(prompt)]
+        level = {"Real": "warning"}
+        return answer(
+            [],
+            [verdict(i) | {"severity": level.get(t, "suggestion")} for i, t in enumerate(titles)],
+        )
 
-async def test_the_second_reader_can_be_turned_off(asked, fake_claude, tmp_path, monkeypatch, db):
-    rig = long_rig(fake_claude, tmp_path, monkeypatch)
-    provider = rig.provider(diff=LONG)
+    answers["verify"] = judged
+    provider = rig.provider()
     engine = rig.engine(provider)
-    engine.claude_reviewer.claude.second_look = False
+    engine.claude_reviewer.claude.report_small = report_small
     await run(rig, provider, engine)
-    assert [kind for kind, _, _ in asked[0]] == ["review"]
+    report = db.get_review_report(job(db).id)
+    left_out = {f["title"] for f in report["too_small"]}
+    if report_small:
+        assert left_out == set() and len(posted(provider)) == 3
+    else:
+        assert posted(provider) == ["Real"] and left_out == {"Wording", "Overrated"}
+        # What the reader itself calls small costs no check.
+        assert [f["title"] for f in listed(calls[1][2])] == ["Real", "Overrated"]
+
+
+async def test_test_files_are_named_and_not_read(tmp_path, fake_claude, monkeypatch, db, asked):
+    calls, answers = asked
+    answers["review"] = answer([])
+    names = ("app.py", "tests/test_app.py")
+    rig = Rig(fake_claude, tmp_path, monkeypatch, files=[entry(n, "first = 1\n") for n in names])
+    diff = "".join(
+        f"diff --git a/{p} b/{p}\n--- a/{p}\n+++ b/{p}\n@@ -1 +1 @@\n-old = 0\n+first = 1\n"
+        for p in names
+    )
+    provider = rig.provider(diff=diff)
+    result = await run(rig, provider, rig.engine(provider))
+    [(_, _, prompt)] = calls
+    assert "## Changed test files (not shown)\ntests/test_app.py" in prompt
+    assert "## Changed files\napp.py\n\n" in prompt and prompt.count("first = 1") == 1
+    assert db.get_review_report(job(db).id)["tests_not_read"] == ["tests/test_app.py"]
+    assert result.outcome.coverage != "incomplete"
 
 
 @pytest.mark.parametrize("given, kept", [("warning", "WARNING"), ("blocker", "WARNING")])

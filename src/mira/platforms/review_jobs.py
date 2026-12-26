@@ -304,6 +304,23 @@ def _run_details(job_id: int | None, engine: Any, result: ReviewResult | None) -
         return {}
 
 
+def _steps(engine: Any, earlier: dict[str, Any]) -> dict[str, Any]:
+    """What each step used, over all attempts and including the overview's own model."""
+    total = {name: dict(used) for name, used in earlier.items()}
+    sources = [getattr(engine, n, None) for n in ("claude_reviewer", "llm", "indexing_llm")]
+    for source in {id(s): s for s in sources}.values():
+        steps = getattr(source, "steps", None)
+        for name, used in (steps if isinstance(steps, dict) else {}).items():
+            before = total.get(name, {})
+            total[name] = {
+                key: list(dict.fromkeys([*before.get(key, []), *value]))
+                if isinstance(value, list)
+                else before.get(key, 0) + value
+                for key, value in used.items()
+            }
+    return total
+
+
 def _save_report(job_id: int | None, engine: Any, result: ReviewResult | None) -> None:
     """A run without a result keeps the findings an earlier attempt stored."""
     if job_id is None:
@@ -315,7 +332,10 @@ def _save_report(job_id: int | None, engine: Any, result: ReviewResult | None) -
         if claude is not None:
             turns = claude.usage.get("turns", 0)
             report["turns"] = previous.get("turns", 0) + (turns if isinstance(turns, int) else 0)
-            report["models"] = [claude.claude.review_model, claude.claude.verify_model]
+            ran = [m for step in claude.steps.values() for m in step["models"]]
+            asked = [claude.claude.review_model, claude.claude.verify_model]
+            report["models"] = list(dict.fromkeys(ran or asked))
+            report["steps"] = _steps(engine, previous.get("steps", {}))
         elif llm := getattr(getattr(engine, "llm", None), "config", None):
             report["models"] = [llm.model]
         report["published"] = not getattr(engine, "dry_run", False)

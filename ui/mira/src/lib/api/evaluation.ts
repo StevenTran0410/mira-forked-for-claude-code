@@ -23,18 +23,33 @@ export interface ReportFinding {
   pass?: string
 }
 
+export interface LeftOutFinding {
+  path: string
+  line: number
+  title: string
+  reason: string
+}
+
 export interface ReviewReport {
   findings?: ReportFinding[]
-  rejected?: {
-    path: string
-    line: number
-    title: string
-    reason: string
-  }[]
+  rejected?: LeftOutFinding[]
+  too_small?: LeftOutFinding[]
+  tests_not_read?: string[]
   skipped_files?: { path: string; reason: string }[]
   failed_files?: string[]
   turns?: number
   models?: string[]
+  // What each step used, by name.
+  steps?: Record<
+    string,
+    {
+      calls: number
+      turns: number
+      tokens: number
+      cost_usd: number
+      models: string[]
+    }
+  >
   published?: boolean
   fixed?: { id: string; title: string; path: string; reason: string }[]
   outdated_statements?: {

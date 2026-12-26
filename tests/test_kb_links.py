@@ -14,7 +14,7 @@ from mira.dashboard import api
 from mira.dashboard.db import AppDatabase
 from mira.evaluation import finding_id
 from mira.kb import dossier, jobs
-from mira.kb.batches import related_batches, second_look_batches
+from mira.kb.batches import related_batches, without_tests
 from mira.kb.facts import FactStore
 from mira.kb.for_review import ForReview
 from mira.kb.impact import impact
@@ -128,30 +128,40 @@ def test_batches_lose_nothing_and_keep_related_files_together(index):
     assert all(h.content for b in alone for f in b.files for h in f.hunks)
 
 
-def test_a_second_look_takes_enough_code_without_tests_and_data(index):
-    many = [f"v{i} = {i}" for i in range(40)]
-    paths = ("tests/test_price.py", "tests/tools/sample.py", "app/price.py", "notes.md", "a.json")
-    changed = [f for path in paths for f in diff_of([], many, path)]
-    [batch] = second_look_batches(changed, None)
-    assert sorted(f.path for f in batch.files) == ["app/price.py", "tests/tools/sample.py"]
-    assert second_look_batches(diff_of([], many[:5]), None) == []
-    functions = ForReview(None, pr(), index()).functions(diff_of([], ["def total(items):", SUM]))
-    assert functions == ["app/price.py:1 total"]
+def test_tests_are_set_aside_unless_the_change_is_only_tests():
+    paths = ("tests/test_price.py", "tests/data/sample.json", "app/price.py", "notes.md")
+    changed = [f for path in paths for f in diff_of([], ["x = 1"], path)]
+    code, tests = without_tests(changed)
+    assert [f.path for f in code] == ["app/price.py", "notes.md"]
+    assert tests == ["tests/test_price.py", "tests/data/sample.json"]
+    assert without_tests(changed[:2]) == (changed[:2], [])
+
+
+def test_the_code_around_a_change_is_handed_over(index, db):
+    files = {
+        **FILES,
+        "app/price.py": "def total(items):\n    first = tax(items)\n    return first\n\n\n"
+        "def tax(items):\n    return sum(items)\n\n\ndef unrelated():\n    return 1\n",
+    }
+    ready = ForReview(db, pr(), index(files=files))
+    change = diff_of(["    first = 0"], ["    first = tax(items)"])
+    [hunk] = change[0].hunks
+    hunk.target_start, hunk.target_length = 2, 1
+    assert ready.functions(change) == ["app/price.py:1 total"]
+    text = ready.code(change)
+    assert "3|     return first" in text and "checkout calls total" in text
+    assert "7|     return sum(items)" in text and "unrelated" not in text
+    # Moved code is found by its quote, and a place named in the text is shown too.
+    claim = ("app/price.py", 1, "return sum(items)", "Wrong for None, see app/shop.py:5.")
+    text = ready.evidence([claim])
+    assert "7|     return sum(items)" in text and "5|     return total(cart)" in text
+    assert ForReview(db, pr(), None).evidence([claim]) == ""
 
 
 def test_a_removed_name_that_is_still_used_is_pointed_out(index):
     after = {**FILES, "app/price.py": "def amount(items):\n    return sum(items)\n"}
     text = impact(index(files=after), diff_of(["def total(items):"], ["def amount(items):"]))
     assert "`total` was removed from app/price.py" in text and "app/shop.py:5" in text
-
-
-def test_a_very_large_change_gets_second_looks_where_defects_were_found_before(db, ledger):
-    many = [f"value_{i} = {i}" for i in range(3000)]
-    files = [f for i in range(10) for f in diff_of([], many, f"d{i}/m.py")]
-    ledger.record([finding(path="d7/m.py")], source="audit", sha="c1")
-    parts, left = ForReview(db, pr(), None).second_looks(files)
-    assert len(parts) == 8 and parts[0].files[0].path == "d7/m.py"
-    assert len(left) == 2 and {f.path for p in parts for f in p.files}.isdisjoint(left)
 
 
 # ── What a reviewer is told ──────────────────────────────────────────────
@@ -297,7 +307,7 @@ async def test_an_audit_fills_the_ledger_and_rechecks_only_changed_code(
 ):
     asked = []
 
-    async def ask(_self, _model, _system, prompt, _schema, _checkout):
+    async def ask(_self, _model, _system, prompt, _schema, _checkout, _step):
         asked.append(prompt)
         return {"answers": [{"index": 0, "state": "fixed", "reason": "It returns 0 now."}]}
 

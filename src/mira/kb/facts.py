@@ -14,7 +14,7 @@ import time
 import tomllib
 import zlib
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import asdict, replace
 from functools import cached_property
 from pathlib import Path
@@ -961,6 +961,30 @@ class FactSnapshot:
                     target = self._symbols.get((entity[1], entity[2]))
                     if target is not None:
                         yield site, target
+
+    def called_by(self, symbol: Symbol, lines: Collection[int] | None = None) -> list[Symbol]:
+        """Repository functions a function calls, those called on ``lines`` first."""
+        facts = self._facts.get(symbol.path)
+        if facts is None:
+            return []
+        shadowed = set(facts.shadowed)
+        found: dict[tuple[str, str], tuple[bool, int, Symbol]] = {}
+        for index, site in enumerate(facts.calls):
+            if not symbol.start <= site.line <= symbol.end:
+                continue
+            entity = self._resolve(site, index in shadowed)
+            target = (
+                self._symbols.get((entity[1], entity[2]))
+                if entity and entity[0] == "symbol"
+                else None
+            )
+            if target is None or target == symbol or target.kind == "class":
+                continue
+            rank = (lines is not None and site.line not in lines, site.line, target)
+            key = (target.path, target.qualname)
+            if key not in found or rank[:2] < found[key][:2]:
+                found[key] = rank
+        return [target for *_, target in sorted(found.values(), key=lambda r: r[:2])]
 
     def callers(self, symbol: Symbol) -> list[Caller]:
         definitions = len(self._by_name.get(symbol.name, []))

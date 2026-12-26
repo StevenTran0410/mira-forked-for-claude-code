@@ -438,8 +438,8 @@ class ClaudeConfig(BaseModel):
     review_model: str = "sonnet"
     verify_model: str = "sonnet"
     effort: str = "medium"
-    # A second reader goes through every changed function. Can cost more than the first reading.
-    second_look: bool = True
+    # Also post findings of the lowest level: a log line, a label, a convenience.
+    report_small: bool = False
 
 
 class PollingConfig(BaseModel):

@@ -400,6 +400,11 @@ class ModelsResponse(BaseModel):
     config_indexing_temperature: IndexingTemperature
     review_model: str
     security_model: str
+    # Second check of each finding by the Claude Code engine; "" on other backends.
+    check_model: str = ""
+    check_source: str = "config"
+    config_check_model: str = ""
+    review_engine: str = "builtin"
     backend: str  # "openrouter" | "bedrock" | "openai-compatible"
     indexing_source: str  # "dashboard" (DB override) | "config" (mira.yaml)
     review_source: str
@@ -425,6 +430,7 @@ class ModelsUpdate(BaseModel):
     indexing_temperature: IndexingTemperature | None = None
     review_model: str
     security_model: str = ""
+    check_model: str = ""
     review_thinking_mode: str = "off"
     api_style: str = "chat"
 

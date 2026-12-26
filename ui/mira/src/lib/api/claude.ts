@@ -9,7 +9,7 @@ export interface ClaudeSettingsValues {
   review_model: string
   verify_model: string
   effort: string
-  second_look: boolean
+  report_small: boolean
   review_max_turns: number
   timeout_seconds: number
   polling_enabled: boolean

@@ -67,6 +67,8 @@ class ClaudeCLIProvider:
         self.total_calls = 0
         self.total_turns = 0
         self.usage_limit: UsageLimitError | None = None
+        # Step of a job to what it used, to see where the tokens go.
+        self.steps: dict[str, dict[str, Any]] = {}
 
     @property
     def usage(self) -> dict[str, Any]:
@@ -118,7 +120,24 @@ class ClaudeCLIProvider:
         )
         return await self.send(request)
 
-    async def send(self, request: ClaudeRequest) -> ClaudeResult:
+    def _record(self, step: str, result: ClaudeResult) -> None:
+        entry = self.steps.setdefault(
+            step, {"calls": 0, "turns": 0, "tokens": 0, "cost_usd": 0.0, "models": []}
+        )
+        used = result.usage
+        entry["calls"] += 1
+        entry["turns"] += result.num_turns
+        entry["tokens"] += (
+            used.input_tokens
+            + used.cache_read_tokens
+            + used.cache_write_tokens
+            + used.output_tokens
+        )
+        entry["cost_usd"] = round(entry["cost_usd"] + used.cost_usd, 6)
+        if result.model and result.model not in entry["models"]:
+            entry["models"].append(result.model)
+
+    async def send(self, request: ClaudeRequest, step: str = "other") -> ClaudeResult:
         """Every Claude call: pause check, accounting and cleaning of what comes back."""
         request.auth_mode = self.claude.auth_mode
         try:
@@ -134,6 +153,7 @@ class ClaudeCLIProvider:
             raise
         self._account(result.usage)
         self.total_turns += result.num_turns
+        self._record(step, result)
         result.structured = clean_value(result.structured)
         return result
 

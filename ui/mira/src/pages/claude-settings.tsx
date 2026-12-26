@@ -94,7 +94,7 @@ function ClaudeSettingsContent() {
         if (
           key === "polling_enabled" ||
           key === "local_only" ||
-          key === "second_look"
+          key === "report_small"
         )
           return [key, value === "on"]
         return [key, value]
@@ -235,6 +235,8 @@ function ClaudeSettingsContent() {
     </div>
   )
 
+  // With another provider the Models page lists models Claude Code cannot run.
+  const ownModels = !!data && data.facts.llm_backend !== "claude-cli"
   const models = data?.facts.model_aliases.map(
     (m) => [m, m] as [string, string]
   )
@@ -265,12 +267,14 @@ function ClaudeSettingsContent() {
             <CardHeader>
               <CardTitle>Reviews</CardTitle>
               <CardDescription>
-                Models, effort and limits here apply to reviews by the Claude
-                Code engine. Indexing, summaries and commands use the{" "}
+                Limits of the Claude Code engine. Models and thinking are chosen
+                under{" "}
                 <Link to="/settings/models" className="underline">
-                  Models
-                </Link>{" "}
-                tab.
+                  Settings, Models
+                </Link>
+                {ownModels &&
+                  ", except for this engine, whose models are below"}
+                .
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -286,28 +290,32 @@ function ClaudeSettingsContent() {
                   "GitHub account",
                   "The login whose pull requests a subscription may review."
                 )}
-                {field(
-                  "review_model",
-                  "Model for the review",
-                  "Finds the problems.",
-                  models
+                {ownModels && (
+                  <>
+                    {field(
+                      "review_model",
+                      "Model for the review",
+                      "Finds the problems.",
+                      models
+                    )}
+                    {field(
+                      "verify_model",
+                      "Model for the second check",
+                      "Confirms or rejects each finding before it is posted.",
+                      models
+                    )}
+                    {field(
+                      "effort",
+                      "Effort",
+                      "Higher is slower and uses more of the limit.",
+                      data.facts.effort_values.map((v) => [v, v])
+                    )}
+                  </>
                 )}
                 {field(
-                  "verify_model",
-                  "Model for the second check",
-                  "Confirms or rejects each finding before it is posted.",
-                  models
-                )}
-                {field(
-                  "effort",
-                  "Effort",
-                  "Higher is slower and uses more of the limit.",
-                  data.facts.effort_values.map((v) => [v, v])
-                )}
-                {field(
-                  "second_look",
-                  "Second reader",
-                  "Goes through every changed function with other questions. It can cost more than the first reading.",
+                  "report_small",
+                  "Report small findings",
+                  "Off: only blockers and warnings are checked and posted. Small ones are listed in the report, unchecked.",
                   [
                     ["on", "On"],
                     ["off", "Off"],
